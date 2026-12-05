@@ -32,8 +32,8 @@ public sealed class PreviewRenderer : IDisposable
         thread.Start();
     }
 
-    /// <summary>The GPU was lost or something could not be read, on the render thread. Nothing more is drawn.</summary>
-    public event Action? Failed;
+    /// <summary>The GPU was lost or something could not be read, on the render thread. Nothing more is drawn. The exception goes to the crash log.</summary>
+    public event Action<Exception>? Failed;
 
     /// <summary>The newest request wins; the document inside must be a snapshot the UI thread no longer mutates.</summary>
     /// <summary>With a clock, the render thread keeps drawing at the display rate, reading the time itself for each frame.</summary>
@@ -114,7 +114,7 @@ public sealed class PreviewRenderer : IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Failed?.Invoke();
+            Failed?.Invoke(exception);
         }
     }
 

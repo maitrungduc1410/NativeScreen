@@ -735,9 +735,13 @@ public sealed partial class EditorWindow : Window
         }
     });
 
-    // Comes from the render or decode thread. The picture stays as it is and the project can still be saved.
-    private void PreviewFailed() => DispatcherQueue.TryEnqueue(() =>
+    // Comes from the render or decode thread. The picture stays as it is and the project can still be saved. The toast has
+    // only the message; an error file keeps the stack, the GPU and its driver for a bug report (spec/06 ADR-98). Before, the
+    // exception was dropped and a report of a preview that stopped (GitHub issue 3) came with nothing to read.
+    private void PreviewFailed(Exception exception) => DispatcherQueue.TryEnqueue(() =>
     {
+        CrashLog.Note($"preview failed: {exception.GetType().Name} 0x{exception.HResult:X8}");
+        CrashLog.Write(exception, "editor preview", ending: false);
         if (!closed)
         {
             ShowToast("The preview stopped after a graphics or file error. Reopen the project to continue.");

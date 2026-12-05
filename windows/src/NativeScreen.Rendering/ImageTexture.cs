@@ -158,15 +158,17 @@ public sealed class ImageTexture
         }
     }
 
+    /// <summary>The texture's pixels as BGRA, whatever its format (a layer is RGBA on some GPUs, <see cref="LayerFormat"/>).</summary>
     public static byte[] ReadBack(ID3D11Device device, ID3D11DeviceContext context, ID3D11Texture2D source, int width, int height)
     {
+        var format = source.Description.Format;
         using var staging = device.CreateTexture2D(new Texture2DDescription
         {
             Width = (uint)width,
             Height = (uint)height,
             MipLevels = 1,
             ArraySize = 1,
-            Format = Format.B8G8R8A8_UNorm,
+            Format = format,
             SampleDescription = new SampleDescription(1, 0),
             Usage = ResourceUsage.Staging,
             CPUAccessFlags = CpuAccessFlags.Read
@@ -179,6 +181,14 @@ public sealed class ImageTexture
             for (var y = 0; y < height; y++)
             {
                 Marshal.Copy(mapped.DataPointer + (nint)(y * mapped.RowPitch), pixels, y * width * 4, width * 4);
+            }
+
+            if (LayerFormat.IsRgba(format))
+            {
+                for (var index = 0; index < pixels.Length; index += 4)
+                {
+                    (pixels[index], pixels[index + 2]) = (pixels[index + 2], pixels[index]);
+                }
             }
 
             return pixels;

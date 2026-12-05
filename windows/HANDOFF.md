@@ -27,6 +27,15 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-05, ADR-113: Compositor layers fall back to RGBA (Windows only, GitHub issue 3)
+
+### Verifier
+- **Report:** Intel HD Graphics 5500, Windows 10, 4 GB: recording works, the preview stops with a graphics error and exports fail with E_INVALIDARG. The reporter has not sent a log yet, so the cause is the most likely one, not a confirmed one.
+- **Changed:** `LayerFormat` picks RGBA for layers when the GPU cannot write BGRA from a compute shader; `RenderLayer`, `D3D11GraphicsDevice.CreateWorkingTexture`, `OverlayRasterizer.Draw`, `CompositionSwapChain` and `ImageTexture.ReadBack` follow it. GPUs that can write BGRA keep it.
+- **Checked:** rendering tests with `NS_LAYER_FORMAT=rgba`: all pass, fixture scores identical; preview colors right in the app. Not on the user's GPU.
+- **Logging:** a stopped preview now writes an `error-*.txt` (the render and decode threads used to drop the exception); a failed export already did.
+- **For macOS:** nothing.
+
 ## 2026-12-05, ADR-112: Adding the app to an agent from the editor header (macOS done, Windows done)
 
 ### Writer (macOS)

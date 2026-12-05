@@ -217,7 +217,7 @@ public sealed class OverlayRasterizer : IDisposable
         using var surface = layer.Texture.QueryInterface<IDXGISurface>();
         using var bitmap = context.CreateBitmapFromDxgiSurface(
             surface,
-            new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.Target | BitmapOptions.CannotDraw));
+            new BitmapProperties1(new PixelFormat(layer.Format, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.Target | BitmapOptions.CannotDraw));
         context.Target = bitmap;
         context.AntialiasMode = AntialiasMode.PerPrimitive;
         context.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;

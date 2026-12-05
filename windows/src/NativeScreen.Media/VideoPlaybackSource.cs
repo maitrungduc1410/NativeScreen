@@ -41,8 +41,8 @@ public sealed class VideoPlaybackSource : IVideoFrameSource, IDisposable
     /// <summary>Raised on the decode thread when a seek has covered the newest request.</summary>
     public event Action? FrameDecoded;
 
-    /// <summary>The file or the decoder failed, on the decode thread. The frame on screen stays.</summary>
-    public event Action? Failed;
+    /// <summary>The file or the decoder failed, on the decode thread. The frame on screen stays. The exception goes to the crash log.</summary>
+    public event Action<Exception>? Failed;
 
     public VideoFrame? FrameAt(double sourceMs)
     {
@@ -132,7 +132,7 @@ public sealed class VideoPlaybackSource : IVideoFrameSource, IDisposable
                 seeking = false;
             }
 
-            Failed?.Invoke();
+            Failed?.Invoke(exception);
         }
     }
 
