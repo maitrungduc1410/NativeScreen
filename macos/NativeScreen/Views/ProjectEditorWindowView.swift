@@ -87,6 +87,16 @@ public struct ProjectEditorWindowView: View {
                                 .foregroundStyle(.ink.opacity(0.78))
                         }
 
+                        // AI agents (MCP): not in the App Store build, which has no agent access (ADR-85, ADR-112).
+                        #if !APPSTORE
+                        Rectangle()
+                            .fill(Color.ink.opacity(0.12))
+                            .frame(width: 1, height: 18)
+                            .padding(.horizontal, 4)
+
+                        AIAgentsHeaderButton()
+                        #endif
+
                         Spacer()
                     }
                     .padding(.leading, trafficLightRightEdgeX + 12)

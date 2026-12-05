@@ -27,6 +27,56 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-05, ADR-112: Adding the app to an agent from the editor header (macOS done, Windows to do)
+
+### Writer (macOS)
+- **Scope:** `macos/NativeScreen/Views/AIAgentsPopover.swift` (header pill and popover) and `macos/NativeScreen/MCP/MCPAgentInstaller.swift` (agent list, detection, config editing, diff). The pill sits in the editor header after the Finder and Trash buttons. On Windows that is `EditorWindow.xaml`, after `RemoveButton` in the left `StackPanel`. Suggested files: `App/Mcp/McpAgentInstaller.cs` (no UI, so it can be tested on its own) and `App/EditorWindow.Agents.cs` for the flyout.
+- **What it does:** an `AI Agents` pill with the same icon as the Settings tab opens a flyout with every known agent as chips that **wrap** (no horizontal scrolling). Agents found on this PC come first, the others are dimmed but can still be added, and a check marks agents that already have the server. Picking one shows the diff of its config file and a primary button `Add to <file name>` (or `Update <file name>` when the entry is there with another command). Adding writes the file, turns `AiAgentsEnabled` on (`McpServer.Shared.ApplySetting()`), and says whether to restart the agent's app or start a new session. The footer shows the server status and opens Settings > AI Agents.
+- **Store build:** the macOS App Store build hides the pill because it has no agent access (ADR-85). The Microsoft Store build keeps MCP through the execution alias (ADR-81), so on Windows the pill shows in both builds and the entry uses `AppPackage.ClientCommand`. See the AppData risk below.
+- **Agents and Windows paths** (the macOS list in `MCPAgent.all`, same order, same keys and entry shapes):
+
+| Agent | File on Windows | Key | Entry |
+|---|---|---|---|
+| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` | `mcpServers` | `command`, `args` |
+| Claude Code | `%USERPROFILE%\.claude.json` | `mcpServers` | `type: stdio`, `command`, `args` |
+| Codex | `%USERPROFILE%\.codex\config.toml` | `[mcp_servers.nativescreen]` | `command`, `args` |
+| Cursor | `%USERPROFILE%\.cursor\mcp.json` | `mcpServers` | `command`, `args` |
+| VS Code | `%APPDATA%\Code\User\mcp.json` | `servers` | `type: stdio`, `command`, `args` |
+| Windsurf | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` | `mcpServers` | `command`, `args` |
+| Gemini CLI | `%USERPROFILE%\.gemini\settings.json` | `mcpServers` | `command`, `args` |
+| Kiro | `%USERPROFILE%\.kiro\settings\mcp.json` | `mcpServers` | `command`, `args` |
+| opencode | `%USERPROFILE%\.config\opencode\opencode.json` | `mcp` | `type: local`, `command: [exe, "--mcp"]`, `enabled: true` |
+| Qwen Code | `%USERPROFILE%\.qwen\settings.json` | `mcpServers` | `command`, `args` |
+| Factory Droid | `%USERPROFILE%\.factory\mcp.json` | `mcpServers` | `type: stdio`, `command`, `args` |
+| LM Studio | `%USERPROFILE%\.lmstudio\mcp.json` | `mcpServers` | `command`, `args` |
+
+- **Detection and icons:** an agent is "on this PC" when its config folder exists, or (for agents with no folder listed: Claude Desktop, VS Code) when its app is installed. On macOS the icon is the installed app's own icon; CLI agents borrow their company's app (Claude Code uses Claude's, Codex uses ChatGPT's). Windows can find the apps through the uninstall keys in the registry or `App Paths`, and get the icon from the exe (`SHGetFileInfo` or `StorageFile.GetThumbnailAsync`). No agent logos may be added to the repo. Without an icon, draw the first letter on a colored rounded square (same palette idea as `AgentIcon` in the Swift file).
+- **Editing rules to keep (the important part):**
+  - Never re-serialize the user's file. Parse JSON with comments and trailing commas (JSONC), keep the byte ranges, and splice: add `nativescreen` as the last member of the server object (create the object when missing, as the last member of the root), or replace only the old value when the name already exists with another command. Use the file's own indentation step (from its first member, two spaces by default). `System.Text.Json`'s `Utf8JsonReader` with `CommentHandling.Skip` and `AllowTrailingCommas` gives `TokenStartIndex` and `BytesConsumed`, which is enough for the ranges.
+  - "Already added" compares the parsed values with key order ignored.
+  - A file that does not parse, or a server key that is not an object, is never written. Show the message instead.
+  - The diff is the lines left after removing the common first and last lines, with 4 lines of context and a gap row. That keeps it linear for a large `.claude.json`.
+  - Before writing, read the file again. If it changed since the diff was shown, write nothing and ask the user to look again. Write atomically (temp file plus `File.Replace`), and create the folder when missing.
+  - Escape `\` in Windows paths: JSON strings need `\\`. In TOML, write a basic string with escaped backslashes, or a literal string (`'C:\...'`) when the path has no `'`.
+- **Built on macOS:** both macOS schemes build. The editing code was checked with a scripted copy of it: empty and missing files, `{}`, other keys, an existing and an empty server object, tabs, JSONC with comments and trailing commas, a one-line file, an old path (replaced), the same entry in another key order (already added), a broken file, a non-object server key, and Codex TOML added, already added and replaced before another table. In the app, the pill opens the flyout with all 12 agents wrapped, and Claude Desktop's diff against a real config looked right. Writing to the real agents' files was not tried. No .NET SDK on this machine, so nothing Windows was compiled.
+- **Strings:** the 20 new keys are already in `Localizable.xcstrings` with all 14 languages, most marked `extractionState` manual. Reuse them. Windows only needs new keys if its text differs (for example "this PC" instead of "this Mac": `Not found on this Mac` and `Let an agent on this Mac record, edit and export your projects.` need PC versions).
+- **How to verify:** open a project; the `AI Agents` pill is right of the Recycle Bin button. The flyout lists all 12 agents in wrapped rows, with the installed ones first and with their icons. Pick Claude Code on a test account (or with a copied `.claude.json`): the diff shows only the new `nativescreen` lines, Add writes them, the chip gets its check, and `claude mcp list` shows `nativescreen` connected. Pick it again: it says already added. Change the command path in the file by hand: it offers Update and replaces only that value. Put a stray character in a config: it shows the "could not be read" message and leaves the file alone.
+- **Risks / unsure:**
+  - **MSIX AppData virtualization.** In the Store build, writes under `%APPDATA%` (Claude Desktop, VS Code) may go to the package's private copy, so the agent never sees them. Check this first. If it happens, either declare those folders unvirtualized in the manifest, or hide those two agents in the Store build with a note. `%USERPROFILE%` dotfiles are not virtualized.
+  - Claude Desktop's Windows config path, if it is installed from the Microsoft Store rather than the website installer.
+  - The flyout's width: the macOS popover is 480 pt wide, and the chips should wrap, not scroll.
+
+### Writer (macOS), follow-up: copying
+- **Scope:** `DiffView`, `DiffTextRepresentable` and `DiffTextView` in `AIAgentsPopover.swift`; `MCPAgentPlan.snippet` and `CodexTOMLEditor.block` in `MCPAgentInstaller.swift`.
+- **What changed:** users can copy instead of adding.
+  - **Selecting:** the diff is one read-only text control, so a selection spans lines, and Ctrl+C or the context menu copies it. The `+`/`−` markers and the green and red line bands are drawn outside the text, so the copy holds only the file's lines, as plain text. On Windows a read-only `RichTextBlock` (or a `TextBox` with `IsReadOnly`) gives selection and copy. Keep the markers out of the copied text, for example by drawing them in a separate column.
+  - **Copy button:** an icon button in the diff's top right corner (`doc.on.doc`, Segoe Fluent `&#xE8C8;`), tooltip `Click to copy`. A click copies the snippet, switches the icon to a check and the tooltip to `Copied` for 2 s, and announces `Copied` to screen readers.
+  - **What the button copies:** not the diff, but the server entry alone as a complete file would hold it: `{ "<key>": { "nativescreen": { ... } } }` for JSON agents, the `[mcp_servers.nativescreen]` table for Codex. The added lines alone are not valid JSON when they extend an existing object.
+- **Strings:** `Click to copy` and `Changes to the file` (the diff's accessibility name) are in the catalog with all 14 languages, `extractionState` manual. `Copied` already existed.
+- **Checked on macOS:** both schemes build. The text view was rendered on its own: line bands and markers sit right, a long path wraps under the text, and a selection from the middle of the diff to its end copies plain lines without markers. The copy button and its tooltip were not checked in the running app.
+- **Follow-up, Ctrl+C on selected text:** on macOS the editor's own Copy shortcut (copy the selected item, else the current frame) took ⌘C from text selected in the popover, because SwiftUI's selectable text is not an `NSText`. The file path line under the title is now a selectable `NSTextField`. On Windows, make the path line selectable too (`IsTextSelectionEnabled`), and check that the editor's Ctrl+C accelerator (and Ctrl+A, Ctrl+X) does nothing while focus is inside the flyout, so selected text is copied instead of the frame.
+- **How to verify:** open an agent's diff. Drag across several lines, press Ctrl+C, and paste in Notepad: no `+` or `−`. Right-click a selection: Copy is there. Hover the copy icon: `Click to copy`. Click it: the icon becomes a check, the tooltip says `Copied`, and after 2 s it goes back. Paste: a complete config with only the `nativescreen` entry.
+
 ## 2026-11-25, ADR-111: Store rating prompt after successful exports (macOS done, Windows to verify)
 
 ### Writer (macOS)
