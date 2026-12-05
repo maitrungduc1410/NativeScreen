@@ -132,7 +132,7 @@ struct AIAgentsPopoverView: View {
                     Text("Add Native Screen to \(agent.name)")
                         .font(.system(size: 13.5, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    SelectableLabel(text: subtitle(agent), size: 11.5)
+                    SelectableLabel(text: subtitle(agent), font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor)
                 }
             }
 
@@ -332,34 +332,6 @@ private struct AgentIcon: View {
         let palette: [Color] = [.indigo, .teal, .orange, .pink, .blue, .purple, .green, .brown]
         let sum = name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
         return palette[sum % palette.count]
-    }
-}
-
-/// Wrapping text that can be selected and copied with ⌘C. SwiftUI's `.textSelection` is not used: its responder
-/// is not an `NSText`, so the editor's ⌘C (key monitor and Edit > Copy) copied the current frame instead.
-/// A selectable `NSTextField` edits through the field editor, an `NSTextView`, which both let through.
-private struct SelectableLabel: NSViewRepresentable {
-    let text: String
-    let size: CGFloat
-
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(wrappingLabelWithString: text)
-        field.isSelectable = true
-        field.font = .systemFont(ofSize: size)
-        field.textColor = .secondaryLabelColor
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        if field.stringValue != text { field.stringValue = text }
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
-        let width = proposal.width ?? 400
-        field.preferredMaxLayoutWidth = width
-        let fitting = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)) ?? .zero
-        return CGSize(width: width, height: ceil(fitting.height))
     }
 }
 

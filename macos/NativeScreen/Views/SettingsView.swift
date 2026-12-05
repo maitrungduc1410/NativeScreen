@@ -249,10 +249,7 @@ private struct GeneralSettingsTab: View {
                 Text("Settings return to their defaults. Your projects and presets are not deleted.")
             }
 
-            Text(verbatim: Self.versionText)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
+            SelectableLabel(text: Self.versionText, font: .systemFont(ofSize: 11), color: .secondaryLabelColor, alignment: .center)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
         }
@@ -448,11 +445,7 @@ private struct AIAgentsSettingsTab: View {
                         }
                         .accessibilityLabel(Text(String(format: "Copy %@".localizedUI, client.title.localizedUI)))
                     }
-                    Text(verbatim: client.text)
-                        .font(.system(size: 11.5).monospaced())
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                    SelectableLabel(text: client.text, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular))
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
