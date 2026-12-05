@@ -174,6 +174,7 @@ public sealed partial class EditorWindow : Window
         session.SelectionChanged += SelectionChanged;
         Activated += WindowActivated;
         AppTheme.Changed += ThemeChanged;
+        SetUpAgentsButton();
         Root.PreviewKeyDown += RootKeyDown;
         Root.PreviewKeyUp += RootKeyUp;
         PreviewHost.SizeChanged += (_, _) => FitPreview();
@@ -1107,6 +1108,7 @@ public sealed partial class EditorWindow : Window
         tools.HoverChangesChanged -= HoverChangesChanged;
         tools.HoverScanProgressChanged -= ShowHoverScanProgress;
         tools.PreviewMasks.MaskUpdated -= PersonMaskUpdated;
+        TearDownAgentsButton();
         Root.PreviewKeyDown -= RootKeyDown;
         Root.PreviewKeyUp -= RootKeyUp;
         Content = null;
@@ -1314,6 +1316,11 @@ public sealed partial class EditorWindow : Window
 
     private void RootKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (AgentsFlyoutHasFocus(e.OriginalSource))
+        {
+            return;
+        }
+
         // The project is frozen while it exports, and the keys must not reach what is behind the card (spec/06 ADR-65).
         if (session.IsExportRunning)
         {

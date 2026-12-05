@@ -1691,6 +1691,95 @@
         }
       }
     },
+    "Let an agent on this PC record, edit and export your projects." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسمح لوكيل على هذا الكمبيوتر بتسجيل مشاريعك وتعديلها وتصديرها."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nechte agenta na tomto počítači nahrávat, upravovat a exportovat vaše projekty."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Agent auf diesem PC kann deine Projekte aufnehmen, bearbeiten und exportieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deja que un agente en este PC grabe, edite y exporte tus proyectos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laissez un agent sur ce PC enregistrer, modifier et exporter vos projets."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti a un agente su questo PC di registrare, modificare ed esportare i tuoi progetti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この PC 上のエージェントがプロジェクトを収録、編集、書き出しできるようにします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC의 에이전트가 프로젝트를 녹화, 편집, 내보내기할 수 있게 합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deixe um agente neste PC gravar, editar e exportar seus projetos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агент на этом ПК сможет записывать, редактировать и экспортировать ваши проекты."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu bilgisayardaki bir ajanın projelerinizi kaydetmesine, düzenlemesine ve dışa aktarmasına izin verin."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép agent trên máy tính này quay, chỉnh sửa và xuất dự án của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让这台电脑上的代理录制、编辑和导出你的项目。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓這台電腦上的代理錄製、編輯和輸出你的專案。"
+          }
+        }
+      }
+    },
     "Native Screen is already in %@." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2224,6 +2313,95 @@
         }
       }
     },
+    "Not found on this PC" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غير موجود على هذا الكمبيوتر"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na tomto počítači nenalezeno"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht auf diesem PC gefunden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró en este PC"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introuvable sur ce PC"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non trovato su questo PC"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この PC には見つかりません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC에서 찾을 수 없음"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não encontrado neste PC"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не найдено на этом ПК"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu bilgisayarda bulunamadı"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tìm thấy trên máy tính này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在这台电脑上找到"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在這台電腦上找到"
+          }
+        }
+      }
+    },
     "Open Settings" : {
       "localizations" : {
         "ar" : {
@@ -2664,6 +2842,95 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示期間檔案已變更。請查看新版本後再加入。"
+          }
+        }
+      }
+    },
+    "The Microsoft Store version cannot change this file. Copy the entry and paste it into the file yourself." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لإصدار Microsoft Store تغيير هذا الملف. انسخ الإدخال والصقه في الملف بنفسك."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verze z Microsoft Storu tento soubor nemůže změnit. Zkopírujte položku a vložte ji do souboru sami."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Version aus dem Microsoft Store kann diese Datei nicht ändern. Kopiere den Eintrag und füge ihn selbst in die Datei ein."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La versión de Microsoft Store no puede cambiar este archivo. Copia la entrada y pégala tú mismo en el archivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La version Microsoft Store ne peut pas modifier ce fichier. Copiez l’entrée et collez-la vous-même dans le fichier."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La versione del Microsoft Store non può modificare questo file. Copia la voce e incollala tu nel file."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Store 版はこのファイルを変更できません。エントリをコピーして、ファイルにご自身で貼り付けてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Store 버전은 이 파일을 변경할 수 없습니다. 항목을 복사해 파일에 직접 붙여 넣으세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A versão da Microsoft Store não pode alterar este arquivo. Copie a entrada e cole-a você mesmo no arquivo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Версия из Microsoft Store не может изменить этот файл. Скопируйте запись и вставьте её в файл сами."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Store sürümü bu dosyayı değiştiremez. Girdiyi kopyalayıp dosyaya kendiniz yapıştırın."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản Microsoft Store không thể sửa tệp này. Hãy sao chép mục cấu hình và tự dán vào tệp."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Store 版本无法更改此文件。请复制该条目并自行粘贴到文件中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Store 版本無法變更此檔案。請複製該項目並自行貼到檔案中。"
           }
         }
       }

@@ -125,7 +125,7 @@
   - [x] **Windows:** the same freeze, with the export overlay for exports started by an agent.
   - [ ] A command line (`nativescreen export ...`) on the same tools.
   - [x] **macOS:** an `AI Agents` pill in the editor header lists every known agent, shows the change to its config file and adds the server in one click; not in the App Store build (`spec/06` ADR-112).
-  - [ ] **Windows:** the same pill and popover.
+  - [x] **Windows:** the same pill and flyout, in both builds; the Microsoft Store build cannot write Claude Desktop's and VS Code's files under AppData, so those two offer the copy instead.
 - [x] **Sharp zooms on macOS:** a zoomed frame is drawn from source pixels, not enlarged from the canvas (`spec/06` ADR-67).
   - [x] **Windows:** the same draw order (`spec/06` ADR-82).
     - [ ] Regenerate the `zoom-follow` and `zoom-manual` fixtures on a Mac, then remove `StaleZoomWithin` in `FrameFixtureTests`.

@@ -30,7 +30,18 @@ public sealed partial class SettingsWindow : Window
     private static readonly string startLanguage = AppSettings.Shared.Language;
 
     public SettingsWindow()
+        : this(null)
     {
+    }
+
+    /// <summary>Opens on <paramref name="openTab"/>, one of the English tab titles ("AI Agents" from the editor's AI Agents flyout).</summary>
+    public SettingsWindow(string? openTab)
+    {
+        if (openTab is not null && TabTitles.Contains(openTab))
+        {
+            tab = openTab;
+        }
+
         InitializeComponent();
         Loc.Apply(Content);
         // The status follows the server while the window is open; the handler is removed when it closes.
@@ -114,7 +125,10 @@ public sealed partial class SettingsWindow : Window
         Updates();
         // Here and not in Updates(), which stops early in a build with no updater.
         var fileVersion = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyFileVersionAttribute>(typeof(SettingsWindow).Assembly)?.Version;
-        Body.Children.Add(Ui.Text(NativeScreen.Core.AppVersionText.Format(Loc.T("Version"), AppUpdater.Shared.InstalledVersion ?? McpServer.AppVersion, fileVersion, AppPackage.Channel), 12, "Ink60"));
+        // Selectable, so the version can be copied into a bug report (spec/06 ADR-112).
+        var version = Ui.Text(NativeScreen.Core.AppVersionText.Format(Loc.T("Version"), AppUpdater.Shared.InstalledVersion ?? McpServer.AppVersion, fileVersion, AppPackage.Channel), 12, "Ink60");
+        version.IsTextSelectionEnabled = true;
+        Body.Children.Add(version);
         Rating();
         Troubleshooting();
     }

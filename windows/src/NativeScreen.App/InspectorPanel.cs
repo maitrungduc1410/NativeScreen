@@ -2262,7 +2262,8 @@ internal sealed partial class InspectorPanel
 /// <summary>Words flow like text; a wrap grid would force one cell size.</summary>
 internal sealed partial class WordWrapPanel : Panel
 {
-    private const double Gap = 4;
+    /// <summary>Space between items and between rows.</summary>
+    public double Gap { get; init; } = 4;
 
     protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
     {
