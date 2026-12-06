@@ -94,9 +94,9 @@
   - [x] Loop cursor position back to start (`loopBackToStartMs`) for seamless looping videos/GIFs.
   - [x] Circle click effect color (swatch with picker, hex box, wand for a random color; `spec/06` ADR-107). macOS and Windows.
   - [x] Click effect styles (`None`, `Circle`, `Ripple` as a screen-bending wave) & recorded click sounds (`Soft`, `Crisp`, `Classic`: CC0 recordings cut by `tools/prepare_click_sounds.py`, ADR-107; Windows too) with volume & live preview.
-  - [x] Resize, move, not allowed, wait, progress, help, copy, link, context menu, zoom and open hand cursors, recognized when recording and drawn in every theme (`spec/06` ADR-115). Windows to do.
-  - [x] Cursors an app draws itself are saved as pictures when recording and drawn as they were, with an option to draw them as the arrow (`spec/06` ADR-116). Windows to do.
-  - [x] Wait and progress cursors are a ring that turns with the video time (Pixel: eight dots, the dark one stepping round) (`spec/06` ADR-117). Windows to do.
+  - [x] Resize, move, not allowed, wait, progress, help, copy, link, context menu, zoom and open hand cursors, recognized when recording and drawn in every theme (`spec/06` ADR-115). Windows too.
+  - [x] Cursors an app draws itself are saved as pictures when recording and drawn as they were, with an option to draw them as the arrow (`spec/06` ADR-116). Windows too.
+  - [x] Wait and progress cursors are a ring that turns with the video time (Pixel: eight dots, the dark one stepping round) (`spec/06` ADR-117). Windows too.
   - [x] Cursor presses in on clicks (from button down to up) and theme hands fold the index finger (`spec/06` ADR-95). Windows too.
   - [x] Capture and render actual macOS cursor shapes (`arrow`, `pointer`, `ibeam`, `crosshair`, `openhand`, `closedhand`).
 - [x] **Audio Enhancements:**

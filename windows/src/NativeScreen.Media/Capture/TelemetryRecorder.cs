@@ -35,17 +35,32 @@ public sealed class TelemetryRecorder : IDisposable
     private const double FlushIntervalMs = 500;
     private const double WheelNotchPoints = 10;
 
+    /// <summary>
+    /// Shared system cursors by handle (spec/02 §3.1, spec/06 ADR-115). `IDC_SIZEALL` is the move cursor: Windows has no open
+    /// hand, though recordings before ADR-115 wrote it as `openHand`. Anything else showing is known by its shape (a browser's
+    /// grab, copy, zoom...: ADR-118) or kept as a picture (ADR-116).
+    /// </summary>
     private static readonly (nint Handle, string Kind)[] SystemCursors =
     [
+        (LoadCursorW(0, 32512), "arrow"),
         (LoadCursorW(0, 32649), "pointingHand"),
         (LoadCursorW(0, 32513), "iBeam"),
         (LoadCursorW(0, 32515), "crosshair"),
-        (LoadCursorW(0, 32646), "openHand")
+        (LoadCursorW(0, 32646), "move"),
+        (LoadCursorW(0, 32644), "resizeLeftRight"),
+        (LoadCursorW(0, 32645), "resizeUpDown"),
+        (LoadCursorW(0, 32642), "resizeNWSE"),
+        (LoadCursorW(0, 32643), "resizeNESW"),
+        (LoadCursorW(0, 32648), "notAllowed"),
+        (LoadCursorW(0, 32514), "wait"),
+        (LoadCursorW(0, 32650), "progress"),
+        (LoadCursorW(0, 32651), "help")
     ];
 
     private readonly StreamWriter cursorFile;
     private readonly StreamWriter clicksFile;
     private readonly StreamWriter keysFile;
+    private readonly CursorPictures pictures;
     private readonly PixelRect bounds;
     private readonly Channel<HookEvent> events = Channel.CreateUnbounded<HookEvent>(new UnboundedChannelOptions { SingleReader = true });
     private readonly PauseTimeline pause = new();
@@ -78,6 +93,7 @@ public sealed class TelemetryRecorder : IDisposable
         cursorFile = Open(Path.Combine(telemetryDirectory, "cursor.jsonl"));
         clicksFile = Open(Path.Combine(telemetryDirectory, "clicks.jsonl"));
         keysFile = Open(Path.Combine(telemetryDirectory, "keys.jsonl"));
+        pictures = new CursorPictures(telemetryDirectory);
         mouseProc = MouseHook;
         keyboardProc = KeyboardHook;
         hookThread = new Thread(RunHooks) { IsBackground = true, Name = "NativeScreen input hooks", Priority = ThreadPriority.AboveNormal };
@@ -246,8 +262,8 @@ public sealed class TelemetryRecorder : IDisposable
         }
 
         var point = CaptureCoordinates.Normalize(info.X, info.Y, bounds.X, bounds.Y, bounds.Width, bounds.Height);
-        var kind = "arrow";
-        if ((info.Flags & CursorShowing) != 0)
+        string? kind = null;
+        if ((info.Flags & CursorShowing) != 0 && info.Cursor != 0)
         {
             foreach (var (handle, name) in SystemCursors)
             {
@@ -257,7 +273,13 @@ public sealed class TelemetryRecorder : IDisposable
                     break;
                 }
             }
+
+            // An app's own cursor is kept as a picture (spec/06 ADR-116).
+            kind ??= pictures.KindFor(info.Cursor);
         }
+
+        // Nothing on screen: a page with `cursor: none` sets no cursor at all (spec/06 ADR-118).
+        kind ??= pictures.HiddenKind();
 
         cursorFile.WriteLine(JsonSerializer.Serialize(new CursorSampleEvent { T = t, X = point.X, Y = point.Y, C = kind }, ProjectJson.Compact));
     }

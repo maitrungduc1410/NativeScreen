@@ -59,6 +59,8 @@ public static class RecordingPackage
         {
             Name = target.AppName ?? Path.GetFileNameWithoutExtension(package)
         };
+        // New projects start on the platform cursor theme; a saved config without one falls back (spec/06 ADR-114).
+        document.Cursor.ThemeId = CursorSpriteName.DefaultThemeId;
         // A recording starts at its own shape plus padding, not a preset; a default preset applied afterwards still wins (spec/06 ADR-100).
         document.Canvas.AspectRatioMode = AspectRatioMode.Auto;
         document.Camera.Enabled = hasWebcam && !cameraOnly;

@@ -164,6 +164,7 @@ public static class VideoProjectImporter
         };
         File.WriteAllText(Path.Combine(recording, "metadata.json"), ProjectJson.Serialize(metadata));
         var document = new ProjectDocument { Name = name };
+        document.Cursor.ThemeId = CursorSpriteName.DefaultThemeId;
         document.Camera.Enabled = false;
         document.Timeline.Slices = [new ClipSlice { Id = EditorSession.NewId(), SourceStartMs = 0, SourceEndMs = durationMs, Speed = 1 }];
         ProjectStore.WriteProjectJson(package, ProjectStore.Serialize(document, now));

@@ -365,6 +365,12 @@ public sealed class ConformanceTests
                     }
                 }
 
+                // Cursors kept as pictures (spec/06 ADR-116), at its default.
+                if (path.EndsWith(".cursor", StringComparison.Ordinal) && actualProps.TryGetValue("keepRecordedCursors", out var keep) && keep.ValueKind == JsonValueKind.True)
+                {
+                    actualProps.Remove("keepRecordedCursors");
+                }
+
                 // Annotations (spec/02), empty in every fixture.
                 if (path.EndsWith(".timeline", StringComparison.Ordinal) && actualProps.TryGetValue("annotationTracks", out var annotations) && annotations.GetArrayLength() == 0)
                 {

@@ -550,7 +550,7 @@ public sealed partial class FrameCompositor
         DrawQuad(baked.View, soft, default, 0, 1);
     }
 
-    private void DrawCursor(ProjectDocument document, SpringTrajectorySolver.CursorFrameState cursor, bool hiddenInSlice, PixelRect screen, RenderLayer target, double height, string? packageDirectory)
+    private void DrawCursor(ProjectDocument document, SpringTrajectorySolver.CursorFrameState cursor, bool hiddenInSlice, PixelRect screen, RenderLayer target, double height, string? packageDirectory, double timelineMs)
     {
         if (cursor.Opacity <= 0.01 || hiddenInSlice || document.Cursor.Hidden)
         {
@@ -559,8 +559,15 @@ public sealed partial class FrameCompositor
 
         _graphics.Context.ClearState();
         overlays ??= new OverlayRasterizer(_graphics.Device);
-        var custom = overlays.CustomCursorSprite(document.Cursor, cursor.CursorType, packageDirectory);
-        var sprite = custom ?? overlays.CursorSprite(document.Cursor, cursor.CursorType);
+        var config = document.Cursor;
+        // A cursor kept as a picture is drawn as it was (spec/06 ADR-116); turned off, it is the arrow like any unknown kind.
+        var recorded = config.KeepRecordedCursors && !config.AlwaysUsePointer
+            ? overlays.RecordedCursorSprite(cursor.CursorType, packageDirectory)
+            : null;
+        var kind = RecordedCursorImageIndex.ImageId(cursor.CursorType) is null ? cursor.CursorType : "arrow";
+        var custom = recorded ?? overlays.CustomCursorSprite(config, kind, packageDirectory);
+        // Wait and progress turn with the timeline time (spec/06 ADR-117).
+        var sprite = custom ?? overlays.SpinnerSprite(config, kind, timelineMs) ?? overlays.CursorSprite(config, kind);
         RebindPipeline(target);
         if (sprite is not { } found)
         {
@@ -931,7 +938,8 @@ public sealed partial class FrameCompositor
         if (request.Trajectory.HasRecordedCursor && !parts.HideCursor)
         {
             DrawClick(document, parts.Cursor, placed, parts.Height * drawScale);
-            DrawCursor(document, parts.Cursor, parts.HideCursor, placed, target, parts.Height * drawScale, request.PackageDirectory);
+            DrawCursor(document, parts.Cursor, parts.HideCursor, placed, target, parts.Height * drawScale, request.PackageDirectory,
+                request.TimelineMs ?? request.Trajectory.Mapper.TimelineTime(request.SourceMs) ?? 0);
         }
 
         return target;

@@ -430,7 +430,7 @@ internal sealed partial class InspectorPanel
                 {
                     d.Cursor.ThemeId = theme;
                     d.Cursor.VariantId = variants.Exists(item => item.Id == d.Cursor.VariantId) ? d.Cursor.VariantId : variants[0].Id;
-                }), hoverFiles: variants.Skip(1).Select(item => item.File).ToList());
+                }), hoverFiles: variants.Skip(1).Select(item => item.File).ToList(), tooltip: CursorThemeCards.Tooltip(theme));
                 selectedTheme = isSelected ? card : selectedTheme;
                 themeRow.Children.Add(card);
             }
@@ -446,7 +446,9 @@ internal sealed partial class InspectorPanel
             foreach (var (id, file) in pointers)
             {
                 var chosen = id;
-                var card = CursorThemeCards.Card(file, id, selectedVariant == id, () => Edit(d => d.Cursor.VariantId = chosen), 48, 26);
+                // Named by its color (spec/06 ADR-114).
+                var name = CursorSpriteName.VariantName(selectedThemeId, CursorSpriteName.Parse(Path.GetFileName(file), selectedThemeId).Variant) ?? id;
+                var card = CursorThemeCards.Card(file, name, selectedVariant == id, () => Edit(d => d.Cursor.VariantId = chosen), 48, 26);
                 selectedCard = selectedVariant == id ? card : selectedCard;
                 row.Children.Add(card);
             }
@@ -464,6 +466,19 @@ internal sealed partial class InspectorPanel
 
         Add(Labeled("Custom cursor", 10, custom));
         Add(Toggle("Always use pointer cursor", null, () => Doc.Cursor.AlwaysUsePointer, (d, v) => d.Cursor.AlwaysUsePointer = v));
+        // Cursors kept as pictures when recorded (spec/06 ADR-116); "Always use pointer cursor" overrides them.
+        var keepRecorded = Toggle("Keep other cursors as recorded", "Cursors the style above doesn't draw, like an app's own, show as they were.",
+            () => Doc.Cursor.KeepRecordedCursors, (d, v) => d.Cursor.KeepRecordedCursors = v);
+        if (Doc.Cursor.AlwaysUsePointer && keepRecorded is Grid keepRow)
+        {
+            keepRow.Opacity = 0.4;
+            foreach (var toggle in keepRow.Children.OfType<ToggleSwitch>())
+            {
+                toggle.IsEnabled = false;
+            }
+        }
+
+        Add(keepRecorded);
         Add(Toggle("Hide cursor if not moving", null, () => Doc.Cursor.HideWhenIdleAfterMs is not null, (d, v) => d.Cursor.HideWhenIdleAfterMs = v ? 2000 : null));
         if (Doc.Cursor.HideWhenIdleAfterMs is not null)
         {

@@ -148,16 +148,19 @@ public sealed class CursorConfig : IJsonOnDeserialized
     {
         if (ThemeId == "arrow")
         {
-            ThemeId = VariantId == "pointer-2" ? "classic-light" : CursorSpriteName.DefaultThemeId;
+            ThemeId = VariantId == "pointer-2" ? "classic-light" : CursorSpriteName.FallbackThemeId;
             VariantId = null;
         }
     }
 
     public bool Hidden { get; set; }
     public double Scale { get; set; } = 1.6;
-    public string ThemeId { get; set; } = CursorSpriteName.DefaultThemeId;
+    /// <summary>The fallback, since System.Text.Json uses this for a config without `themeId` too; new projects and presets set the default (spec/06 ADR-114).</summary>
+    public string ThemeId { get; set; } = CursorSpriteName.FallbackThemeId;
     public string? VariantId { get; set; }
     public bool AlwaysUsePointer { get; set; }
+    /// <summary>Draws cursors kept as pictures when recorded (`image:<id>`, spec/06 ADR-116) as they were. Off draws the arrow.</summary>
+    public bool KeepRecordedCursors { get; set; } = true;
     public bool SmoothMovementEnabled { get; set; } = true;
     public SpringConfig Spring { get; set; } = SpringConfig.DefaultCursor.Copy();
     public double BaseRotationDegrees { get; set; }

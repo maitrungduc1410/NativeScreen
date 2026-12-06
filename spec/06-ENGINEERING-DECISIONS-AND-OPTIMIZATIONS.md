@@ -2000,6 +2000,13 @@ shipping or reading the system's cursors as a theme; this is the user's own reco
   a video in one style; then, and with "Always use pointer cursor", they draw as the arrow.
 - **Not covered.** A recolored cursor whose alpha matches no system cursor, and an enlarged one of an unknown shape, are
   kept as pictures; a custom cursor larger than a system cursor of the same hotspot and aspect reads as that kind.
+- **Windows.** A showing cursor whose handle is no `IDC_*` the recorder knows goes to `CursorPictures`: once per handle
+  it is drawn with `DrawIconEx` over black and over white, which gives straight colors and alpha for every kind of cursor
+  (alpha channel, color plus mask, monochrome). Pixels that invert the screen have no color to keep: they become black
+  with a white edge, so they show on any background. The id is FNV-1a 64 over the width and those pixels, so a new
+  handle for the same picture (apps that call `CreateCursor` per hover) finds the same file. Point size is pixels / the
+  system DPI scale. `OverlayRasterizer.RecordedCursorSprite` draws the PNG like the macOS provider and remembers a
+  missing picture, so the arrow is drawn without looking again every frame.
 
 ## 117. ADR-117: Wait and Progress Cursors Turn
 
@@ -2033,3 +2040,41 @@ system's.
   editor runs the same check on recorded pictures and draws a match as `progress`. When an app stops responding,
   `NSCursor.currentSystem` kept returning the arrow in a test, so that spinning cursor is not expected to show up.
   Not confirmed on screen.
+- **Windows.** `OverlayRasterizer.SpinnerSprite` records each ring SVG once as a Direct2D command list, so it turns
+  without resampling a bitmap, and draws into one 256 px layer per theme, variant and kind: the theme pointer layer
+  (progress), the Direct2D `Shadow` effect of the ring (sigma 7.68 px, black at 50%) under the same rotation moved
+  6.14 px down, then the ring. A Gaussian blur is round, so the shadow of the turned ring is the turned shadow; only the
+  drop is added after turning. The layer is redrawn only when the angle (in quarter degrees) or the Pixel step changes,
+  so a paused preview draws nothing.
+
+## 118. ADR-118: Windows Knows Browser Cursors by Shape, and Writes No Cursor as a Clear Picture
+
+A recording of every CSS cursor in a browser on Windows showed alias, copy, grab, grabbing, zoom in and out, column and
+row resize, cell and vertical text as small pictures scaled up (ADR-116), and `cursor: none` as the arrow. macOS
+records the first ones as kinds because they are system cursors there.
+
+- **Shapes.** Windows has no such cursors, so browsers ship their own: 32 × 32 cursor resources whose ids differ between
+  browsers and versions (one has 21, another 25, numbered from different bases), with a new handle in every process. Only
+  the picture is the same. `BundledCursorShapes` keeps the dark pixels of the ten pictures as 32 × 32 bit masks and
+  compares an unknown cursor's picture, sampled at the centers of a 32 × 32 grid, before saving it. A match is written as
+  the macOS kind: alias `link`, copy `copy`, grab `openHand`, grabbing `closedHand`, zoom `zoomIn` / `zoomOut`, column and
+  row resize `resizeLeftRight` / `resizeUpDown`, cell `crosshair`, vertical text `iBeam` (no theme has a vertical I-beam).
+- **Distance.** At 125 % or 175 % Windows repeats some rows and columns of the 32 px picture, and with corner sampling a
+  line moves by one cell. The main distance therefore counts dark cells with no dark cell of the other mask among their
+  eight neighbors, over the dark cells of both (at most 0.15, and closer than to any other mask). That alone put the
+  system "not allowed" circle at 0.14 from the cell cross, so the cell-for-cell share that differs must also be at most
+  0.55 (0.47 at worst for a match, 0.85 for the nearest browser cursor that is none of the ten). Alias and copy, and zoom
+  in and out, are 0.02 and 0.03 apart but match at 0.00 at every scale tested. A system cursor is never compared: its
+  shared handle is known first.
+- **No cursor.** A page with `cursor: none` sets no cursor (`GetCursorInfo` without `CURSOR_SHOWING`, or a null handle).
+  This was written as `arrow`. It is now a picture of one clear pixel, recorded once like any other, so both platforms
+  draw nothing there without a new kind. With "Keep other cursors as recorded" off it draws as the arrow, like any
+  picture.
+- **Context menu.** The browser's source maps CSS `context-menu` to the plain arrow on Windows, but one recording showed
+  `IDC_APPSTARTING` (`progress`) over that row the whole time. The handle is the system's shared one, so it cannot be told
+  apart from a real `progress`. It is recorded as Windows showed it.
+- **Old recordings.** They keep their pictures: the check runs while recording, so a project looks the same on both
+  platforms. `NS_TEST_CURSOR_PICTURES=<telemetry folder>` prints what each kept picture would be recorded as now.
+- **Measured** with the cursors of two installed browsers at 32, 40, 48, 56 and 64 px (40, 48 and 56 by both pixel-repeat
+  rules): each of the ten found exactly once in each, no system cursor taken for one except the cross as `crosshair`.
+  The ten pictures of the 150 % recording all match at 0.00.

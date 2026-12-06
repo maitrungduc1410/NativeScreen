@@ -20,11 +20,28 @@ internal static class CursorThemeCards
 
     public static string DisplayName(string themeId) => themeId switch
     {
+        "classic" => "Classic",
         "classic-dark" => "Classic Dark",
         "classic-light" => "Classic Light",
         "dart-color" => "Dart Color",
         _ => char.ToUpperInvariant(themeId[0]) + themeId[1..]
     };
+
+    /// <summary>
+    /// A theme card's tooltip: its name, and for Classic and Classic Dark, whose cards show the same arrow, a line on the hand
+    /// (spec/06 ADR-114).
+    /// </summary>
+    public static string Tooltip(string themeId)
+    {
+        var note = themeId switch
+        {
+            "classic" => "Dark arrow, light hand over links",
+            "classic-dark" => "Dark arrow, dark hand over links",
+            _ => null
+        };
+        var name = Loc.T(DisplayName(themeId)) ?? DisplayName(themeId);
+        return note is null ? name : name + "\n" + Loc.T(note);
+    }
 
     /// <summary>Pointer variants of a theme as (id, file), in variant order.</summary>
     public static List<(string Id, string File)> PointerVariants(string themeId)
@@ -50,9 +67,10 @@ internal static class CursorThemeCards
     }
 
     /// <param name="hoverFiles">Other variants a card cycles through while hovered, to show the style has more than one.</param>
-    public static Button Card(string file, string name, bool selected, Action click, double size = 50, double spriteSize = 31, IReadOnlyList<string>? hoverFiles = null)
+    /// <param name="tooltip">Shown instead of the name, already translated.</param>
+    public static Button Card(string file, string name, bool selected, Action click, double size = 50, double spriteSize = 31, IReadOnlyList<string>? hoverFiles = null, string? tooltip = null)
     {
-        name = Loc.T(name);
+        name = Loc.T(name) ?? name;
         var image = Sprite(file, spriteSize);
         image.Loaded += (_, _) => _ = Center(image, file);
         image.ImageOpened += (_, _) => _ = Center(image, file);
@@ -67,7 +85,7 @@ internal static class CursorThemeCards
         }
 
         var button = new Button { Style = Ui.StyleOf("NsIconButton"), Content = fill, Width = double.NaN, Height = double.NaN, Padding = new Thickness(0), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        Ui.Tip(button, name);
+        Ui.Tip(button, tooltip ?? name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
         button.Click += (_, _) => click();
         if (!selected)

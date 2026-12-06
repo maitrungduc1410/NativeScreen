@@ -78,6 +78,7 @@ public static class ShowcaseProject
     {
         var clicks = Clicks();
         var document = new ProjectDocument { Id = EditorSession.NewId(), Name = $"Demo Showcase {DateTime.Now:HH-mm-ss}" };
+        document.Cursor.ThemeId = CursorSpriteName.DefaultThemeId;
         document.Timeline.Slices.Add(new ClipSlice { Id = EditorSession.NewId(), SourceStartMs = 0, SourceEndMs = DurationMs });
         document.Timeline.Zooms = AutoZoomClusterGenerator.GenerateZooms(clicks, [], DurationMs);
         document.Timeline.MaskTracks =

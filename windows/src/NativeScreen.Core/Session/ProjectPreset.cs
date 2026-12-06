@@ -141,7 +141,7 @@ public sealed class ProjectPresetStore(string directory)
             Canvas = new CanvasConfig { AspectRatioMode = AspectRatioMode.Preset, AspectRatioPreset = AspectRatioPreset.Widescreen16x9, PaddingRatio = 0.10 },
             Background = new BackgroundConfig { Type = BackgroundType.Mesh, MeshPresetId = "spring-aurora" },
             FrameStyle = new FrameStyleConfig { BorderRadius = 16, Shadow = new FrameShadowConfig { Enabled = true, IsDirectional = true, Intensity = 0.42 } },
-            Cursor = new CursorConfig { Scale = 1.6 },
+            Cursor = new CursorConfig { Scale = 1.6, ThemeId = CursorSpriteName.DefaultThemeId },
             Camera = new CameraConfig { LayoutMode = CameraLayoutMode.Overlay, ColorGradePreset = CameraColorGradePreset.Studio },
             Motion = new MotionConfig { MotionBlurIntensity = 1 }
         },
@@ -152,7 +152,7 @@ public sealed class ProjectPresetStore(string directory)
             Canvas = new CanvasConfig { AspectRatioMode = AspectRatioMode.Preset, AspectRatioPreset = AspectRatioPreset.Vertical9x16, PaddingRatio = 0.08 },
             Background = new BackgroundConfig { Type = BackgroundType.Gradient, Gradient = Gradient("#4776E6", "#8E54E9") },
             FrameStyle = new FrameStyleConfig { BorderRadius = 18, Shadow = new FrameShadowConfig { Enabled = true, IsDirectional = true, Intensity = 0.48 } },
-            Cursor = new CursorConfig { Scale = 1.9 },
+            Cursor = new CursorConfig { Scale = 1.9, ThemeId = CursorSpriteName.DefaultThemeId },
             Camera = new CameraConfig { LayoutMode = CameraLayoutMode.SplitScreen, SplitScreenRatio01 = 0.5, ColorGradePreset = CameraColorGradePreset.Punch },
             Motion = new MotionConfig { CameraSpring = new SpringConfig(250, 40, 2.25), MotionBlurIntensity = 1 }
         },
@@ -168,7 +168,7 @@ public sealed class ProjectPresetStore(string directory)
                 Inset = new FrameInsetConfig { Enabled = true, Size = 1.5, Opacity = 0.22 },
                 Shadow = new FrameShadowConfig { Enabled = true, IsDirectional = true, Intensity = 0.58, Blur = 44, Distance = 26 }
             },
-            Cursor = new CursorConfig { Scale = 1.8 },
+            Cursor = new CursorConfig { Scale = 1.8, ThemeId = CursorSpriteName.DefaultThemeId },
             Camera = new CameraConfig { LayoutMode = CameraLayoutMode.Overlay, ColorGradePreset = CameraColorGradePreset.Cinema },
             Motion = new MotionConfig { CameraSpring = new SpringConfig(250, 40, 2.25), MotionBlurIntensity = 1 }
         }

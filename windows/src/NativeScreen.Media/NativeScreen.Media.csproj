@@ -11,5 +11,6 @@
     <PackageReference Include="Vortice.D3DCompiler" />
     <PackageReference Include="NAudio.Wasapi" />
     <ProjectReference Include="..\NativeScreen.Core\NativeScreen.Core.csproj" />
+    <InternalsVisibleTo Include="NativeScreen.Media.Tests" />
   </ItemGroup>
 </Project>

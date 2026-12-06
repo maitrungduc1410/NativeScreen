@@ -27,7 +27,20 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
-## 2026-12-06, ADR-117: Wait and progress cursors turn (macOS done, Windows to do)
+## 2026-12-06, ADR-118: Browser cursors known by shape, no cursor as a clear picture (Windows only)
+
+### Verifier
+- **Result:** PASS (tests); not checked with a new live recording yet.
+- **Found on** a recording of every CSS cursor in a browser at 150 %: alias, copy, grab, grabbing, zoom in/out, col/row resize, cell and vertical text were kept as 48 px pictures (the browser's own 32 px cursors, scaled up by Windows); `cursor: none` was written as `arrow`; `context-menu` was `IDC_APPSTARTING` the whole time over its row.
+- **Changes made:**
+  - `BundledCursorShapes` (new): 32 × 32 dark masks of the ten browser cursors; an unknown cursor's picture that matches is written as the macOS kind (`link`, `copy`, `openHand`, `closedHand`, `zoomIn`, `zoomOut`, `resizeLeftRight`, `resizeUpDown`, `crosshair`, `iBeam`) instead of being saved. `CursorPictures.KindFor` checks it first.
+  - `CursorPictures.HiddenKind`: no cursor showing is the `image:` kind of a 1 × 1 clear picture. `TelemetryRecorder.WriteCursor` uses it instead of `arrow`.
+  - `context-menu`: left as recorded; the handle is the shared `IDC_APPSTARTING`, the same as a real `progress`.
+- **Tests:** `BundledCursorShapesTests`: the cursors of the installed browsers (two here) at 32 to 64 px by both pixel-repeat rules are each found exactly once; system cursors are not taken for them (the cross may be `crosshair`). `NS_TEST_CURSOR_PICTURES=<telemetry folder>` prints what a recording's kept pictures would be now (all ten of the 150 % recording match at 0.00). `CursorPicturesTests.NoCursorIsAClearPicture`, `CursorKindRenderingTests.NoCursorOnScreenDrawsNothing`.
+- **macOS:** nothing to port; these are system cursors there, and a clear picture already draws nothing.
+- **Spec updates:** `spec/06` ADR-118; `spec/02` §3.1 note on the clear picture.
+
+## 2026-12-06, ADR-117: Wait and progress cursors turn (macOS done, Windows done)
 
 ### Writer
 - **Scope:** `wait` and `progress` are now a ring with a gap that turns, in each theme's colors (the hourglass is gone). Decisions in `spec/06` ADR-117.
@@ -43,7 +56,13 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **macOS only, no Windows work:** browsers on macOS draw CSS `wait` and `progress` with the system busy cursor, which the recorder used to keep as a picture. It now matches it against the system's own drawing and writes `progress`, and the editor does the same for pictures in older recordings. Windows browsers use `IDC_WAIT` and `IDC_APPSTARTING`, which the recorder already maps. The editor-side check needs `busybutclickable/cursor.pdf`, which only macOS has, so Windows does not port it: a macOS recording made before this fix and opened on Windows keeps drawing that cursor as its picture (as recorded, not wrong).
 - **Risks / unsure:** macOS spinning beachball: `NSCursor.currentSystem` kept returning the arrow while a test app hung, but I could not confirm the beachball was on screen in that test.
 
-## 2026-12-05, ADR-116: Unrecognized cursors kept as pictures (macOS done, Windows to do)
+### Verifier
+- **Result:** PASS (renderer); not checked on a live recording of a busy app.
+- **Changes made:** `OverlayRasterizer.SpinnerSprite`: rings as Direct2D command lists, Direct2D `Shadow` effect under the turned ring, one output layer per theme/variant/kind redrawn only when the angle (quarter degrees) or Pixel step changes. `FrameCompositor.DrawCursor` takes the timeline time; order is recorded picture, custom picture, spinner, theme.
+- **Tests:** `CursorKindRenderingTests.TheRingTurnsOncePerSecond` (Classic wait, Rounded progress, Pixel wait): 125 ms moves the ring, 1000 ms lands on the start frame. Dumped frames: the gap goes from 10:30 to 12 o'clock (clockwise), the shadow stays below, Pixel's dark dot steps one place. All 47 rendering tests pass.
+- **Spec updates:** `spec/06` ADR-117 Windows note; `spec/05` ticked.
+
+## 2026-12-05, ADR-116: Unrecognized cursors kept as pictures (macOS done, Windows done)
 
 ### Writer
 - **Scope:** a cursor that is not a known system cursor is saved once as a PNG and drawn as it was. Format in `spec/02` §3.1 (`"c": "image:<id>"`, `telemetry/cursor-images.json`, `telemetry/cursors/<id>.png`), decisions in `spec/06` ADR-116.
@@ -59,7 +78,13 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **How to verify:** record in a browser over a CSS `cursor: cell` / `grab` / `help` element: `cursor-images.json` lists each once and the editor shows them; turning the option off shows the arrow there.
 - **Risks / unsure:** Windows hands out some app cursors as new handles each time (`CreateCursor` per hover); the cache by handle then draws again, but the pixel hash still dedupes the files.
 
-## 2026-12-05, ADR-115: More cursor kinds (macOS done, Windows to do)
+### Verifier
+- **Result:** PASS in tests; no live recording over a browser's CSS cursors yet, and the inspector toggle was not checked on screen.
+- **Changes made:** `Core/Recording/RecordedCursorImageIndex.cs`, `RecordedCursorImage.cs`, `PngFile.cs` (plain RGBA PNG writer); `Media/Capture/CursorPictures.cs` (drawn over black and over white for straight colors and alpha; inverting pixels become black with a white edge; id = FNV-1a 64 over width and pixels; max 32; index written to a temp file then moved); `TelemetryRecorder` asks it when the handle is no known `IDC_*`. `CursorConfig.KeepRecordedCursors` and the inspector toggle, dimmed while "Always use pointer cursor" is on. `OverlayRasterizer.RecordedCursorSprite` (256 / 48 px per point, remembers missing pictures). `InternalsVisibleTo` for `NativeScreen.Media.Tests`.
+- **Tests:** `RecordedCursorImageTests` (Core: ids, signature, JSON names, PNG bytes), `CursorPicturesTests` (Media: system arrow and I-beam saved once each, arrow tip at the top left, same id in a second recording), `CursorKindRenderingTests.ARecordedPictureIsDrawnUnlessTurnedOff`. `ConformanceTests` ignores `keepRecordedCursors: true` until the fixtures are regenerated on macOS.
+- **For macOS:** regenerate the conformance fixtures so they carry `keepRecordedCursors`.
+
+## 2026-12-05, ADR-115: More cursor kinds (macOS done, Windows done)
 
 ### Writer
 - **Scope:** 15 more cursor kinds, recognized when recording and drawn in every theme. Names in `spec/02` §3.1, decisions in `spec/06` ADR-115.
@@ -76,7 +101,11 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **How to verify:** record on Windows while hovering a window edge (both directions and the corners), a disabled control (not allowed), a busy app (wait, progress), a help cursor and the title bar move cursor (Alt+Space, Move). In the editor each shows its own sprite in Classic Light; switch to Pixel and Outline (badge kinds become the arrow, the open hand the fist; Pixel `progress` has its own dot ring since ADR-117).
 - **Risks / unsure:** old Windows recordings wrote `IDC_SIZEALL` as `openHand`, so they now show an open hand there instead of a fist. Not migrated: they cannot be told apart from macOS recordings.
 
-## 2026-12-05, ADR-114: Classic cursor theme, new-project theme per platform (macOS done, Windows to do)
+### Verifier
+- **Result:** PASS in build and tests; not recorded live over window edges.
+- **Changes made:** `TelemetryRecorder.SystemCursors` per the list above (`IDC_SIZEALL` is `move`). `OverlayRasterizer.MapKind` is the macOS table, `FallbackSpriteKind` added, theme files listed once per theme.
+
+## 2026-12-05, ADR-114: Classic cursor theme, new-project theme per platform (macOS done, Windows done)
 
 ### Writer
 - **Scope:** new theme `classic`: dark arrow, I-beam and cross, light pointing and closed hands. The SVGs are shared (`Cursors.bundle/sets/classic/`, already linked by `NativeScreen.Rendering.csproj`), so Windows only needs the id, the name and the default.
@@ -90,6 +119,10 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **Built on macOS:** `NativeScreen` and `NativeScreen-AppStore` schemes (see below).
 - **How to verify:** new recording on Windows starts on Classic Light; the Cursor style strip shows Classic first; picking Classic shows a black arrow that turns into a white hand over a link and back. Open `samples/Mapleboard demo.nativescreen` (saved with `classic-dark`): unchanged. A project with `"themeId": "classic"` from macOS renders the same hands on both.
 - **Risks / unsure:** none known. Users' saved presets keep their own theme, so only fresh installs see the new preset default.
+
+### Verifier
+- **Result:** PASS in build and tests; the inspector strip, tooltips and color names were not checked on screen.
+- **Changes made:** `CursorSpriteName` (`DefaultThemeId = classic-light`, `FallbackThemeId = classic-dark`, `classic` first, `VariantName`); new projects, recordings, the showcase and built-in presets start on `DefaultThemeId`; the property initializer and the `arrow` migration use `FallbackThemeId`. `CursorThemeCards`: "Classic", `Tooltip`; variant cards named by color.
 
 ## 2026-12-05, ADR-113: Compositor layers fall back to RGBA (Windows only, GitHub issue 3)
 
