@@ -22,6 +22,7 @@ MyDemo.nativescreen/
         ├── cursor.jsonl          # 60Hz–120Hz mouse positions & cursor shape IDs
         ├── clicks.jsonl          # Mouse button down/up & scroll wheel events
         ├── keys.jsonl            # Keyboard shortcut & typing timestamps
+        ├── cursor-images.json    # Optional: cursors kept as pictures (§3.1), with cursors/<id>.png
         └── window.jsonl          # Target window resize/move bounds changes during capture
 ```
 
@@ -78,7 +79,8 @@ Sampled at display refresh rate / mouse polling rate (60–120 Hz):
 ```
 - `t` (`Double`): Timestamp in ms from start of recording.
 - `x`, `y` (`Double`): Normalized coordinates `[0.0, 1.0]` relative to recorded area/window. (Can be `< 0` or `> 1` if cursor moves outside a recorded window/area).
-- `c` (`String`): Cursor identifier (`"arrow"`, `"pointingHand"`, `"iBeam"`, `"crosshair"`, `"resizeLeftRight"`, `"resizeUpDown"`, `"openHand"`, `"closedHand"`).
+- `c` (`String`): Cursor identifier: `"arrow"`, `"pointingHand"`, `"iBeam"`, `"crosshair"`, `"openHand"`, `"closedHand"`, `"resizeLeftRight"`, `"resizeUpDown"`, `"resizeNWSE"`, `"resizeNESW"`, one-way `"resizeN"`, `"resizeS"`, `"resizeE"`, `"resizeW"`, `"resizeNE"`, `"resizeNW"`, `"resizeSE"`, `"resizeSW"`, `"move"`, `"notAllowed"`, `"wait"`, `"progress"` (arrow with a busy sign), `"help"`, `"copy"`, `"link"`, `"contextMenu"`, `"zoomIn"`, `"zoomOut"`. A system cursor the recorder does not recognize is `"arrow"`; readers draw an unknown identifier as the arrow too (`spec/06` ADR-115).
+  - `"image:<id>"`: an app's own cursor, kept as a picture (`spec/06` ADR-116). `telemetry/cursor-images.json` lists the pictures: `{"version": 1, "images": [{"id", "file": "cursors/<id>.png", "hotspot01": {"x", "y"}, "pointWidth", "pointHeight"}]}`. `id` is 16 hex digits (FNV-1a 64 of the cursor's pixels), `hotspot01` is the tip from the picture's top left, and the point size is the cursor's size on screen. At most 32 pictures per recording; past that the recorder writes `"arrow"`. A reader that cannot find the picture draws the arrow. A picture of the macOS busy cursor (arrow with a turning ball) draws as `progress` (`spec/06` ADR-117).
 
 ### 3.2. `recording/telemetry/clicks.jsonl`
 Recorded on mouse down, mouse up, and scroll wheel:
@@ -239,6 +241,7 @@ Below is the canonical structure of `project.json` at the root of `MyDemo.native
     "themeId": "classic-dark",
     "variantId": null,
     "alwaysUsePointer": false,
+    "keepRecordedCursors": true,
     "smoothMovementEnabled": true,
     "spring": {
       "stiffness": 470.0,
@@ -454,7 +457,7 @@ Below is the canonical structure of `project.json` at the root of `MyDemo.native
 
 ### Custom cursors
 
-`cursor.customPointer` and `cursor.customHand` (both optional) replace the arrow and the pointing hand with a picture the user chose, copied into `assets/cursors/`. `hotspot01` is the tip, from the picture's top left. With `alwaysUsePointer`, `customPointer` is used for every shape. Other shapes (I-beam, crosshair, grab) keep the theme's sprite, and a missing file falls back to the theme.
+`cursor.customPointer` and `cursor.customHand` (both optional) replace the arrow and the pointing hand with a picture the user chose, copied into `assets/cursors/`. `hotspot01` is the tip, from the picture's top left. With `alwaysUsePointer`, `customPointer` is used for every shape. Other shapes (I-beam, crosshair, grab) keep the theme's sprite, and a missing file falls back to the theme. `cursor.keepRecordedCursors` (default `true`) draws `image:<id>` cursors as recorded; off, or with `alwaysUsePointer`, they draw as the arrow.
 
 ### Annotation tracks
 

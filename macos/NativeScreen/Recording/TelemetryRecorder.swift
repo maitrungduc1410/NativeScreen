@@ -21,7 +21,13 @@ public final class TelemetryRecorder {
     private var accumulatedPausedSec: TimeInterval = 0.0
 
     /// `NSCursor.currentSystem` returns a new object every time, so it never equals `NSCursor.iBeam` and the like.
-    /// A cursor is recognized by its hotspot and shape, as ratios so an enlarged system pointer still matches.
+    /// A cursor is recognized, in this order (`spec/06` ADR-115, ADR-116):
+    /// 1. by the pixels of its smallest bitmap, which tells apart cursors of the same shape (the arrow, copy, not allowed
+    ///    and context menu arrows; open and closed hand);
+    /// 2. by its alpha alone, for a system cursor recolored in Accessibility;
+    /// 3. by hotspot and aspect, as ratios, when it is larger than the system cursor of that shape (an enlarged pointer).
+    ///    Kinds that share a shape read as the first one listed in `knownSystemCursors` (the arrow, the open hand);
+    /// 4. anything else is an app's own cursor and is kept as a picture.
     private struct CursorShape: Hashable {
         let hotX: Int
         let hotY: Int
@@ -35,19 +41,113 @@ public final class TelemetryRecorder {
         }
     }
 
-    /// Names as in `spec/02` §3.1. Open and closed hand have the same shape, so `closedHandImageData` tells them apart.
-    private let knownCursorKinds: [CursorShape: String] = [
-        CursorShape(.iBeam): "iBeam",
-        CursorShape(.pointingHand): "pointingHand",
-        CursorShape(.crosshair): "crosshair",
-        CursorShape(.openHand): "openHand",
-    ]
-    private let closedHandImageData = NSCursor.closedHand.image.tiffRepresentation
+    private static func smallestBitmap(_ cursor: NSCursor) -> NSBitmapImageRep? {
+        cursor.image.representations.compactMap { $0 as? NSBitmapImageRep }.min(by: { $0.pixelsWide < $1.pixelsWide })
+            ?? drawnBitmap(cursor.image, scale: 1)
+    }
+
+    /// The cursor drawn into a bitmap, for a cursor image with no bitmap of its own (a PDF or a drawing handler).
+    private static func drawnBitmap(_ image: NSImage, scale: CGFloat) -> NSBitmapImageRep? {
+        let width = Int((image.size.width * scale).rounded()), height = Int((image.size.height * scale).rounded())
+        guard width > 0, height > 0,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep
+    }
+
+    /// FNV-1a over the bitmap's bytes, or over its alpha bytes only. Stable across launches, so it also names the picture
+    /// of a recorded cursor. About as cheap as reading `NSCursor.currentSystem`.
+    private static func pixelSignature(_ rep: NSBitmapImageRep, alphaOnly: Bool = false) -> UInt64? {
+        guard let data = rep.bitmapData else { return nil }
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        func mix(_ byte: UInt8) { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        for byte in withUnsafeBytes(of: rep.pixelsWide, Array.init) { mix(byte) }
+        if alphaOnly {
+            guard rep.hasAlpha, !rep.isPlanar, rep.bitsPerSample == 8, rep.samplesPerPixel == 4 else { return nil }
+            let alphaOffset = rep.bitmapFormat.contains(.alphaFirst) ? 0 : 3
+            for y in 0..<rep.pixelsHigh {
+                let row = data + y * rep.bytesPerRow
+                for x in 0..<rep.pixelsWide { mix(row[x * 4 + alphaOffset]) }
+            }
+        } else {
+            for i in 0..<rep.bytesPerPlane { mix(data[i]) }
+        }
+        return hash
+    }
+
+    /// System cursors and their kinds, named as in `spec/02` §3.1. One-way resize cursors keep their direction.
+    private static func knownSystemCursors() -> [(NSCursor, String)] {
+        var known: [(NSCursor, String)] = [
+            (.arrow, "arrow"), (.iBeam, "iBeam"), (.pointingHand, "pointingHand"), (.crosshair, "crosshair"),
+            (.openHand, "openHand"), (.closedHand, "closedHand"),
+            (.resizeLeftRight, "resizeLeftRight"), (.resizeLeft, "resizeW"), (.resizeRight, "resizeE"),
+            (.resizeUpDown, "resizeUpDown"), (.resizeUp, "resizeN"), (.resizeDown, "resizeS"),
+            (.operationNotAllowed, "notAllowed"), (.dragCopy, "copy"), (.dragLink, "link"), (.contextualMenu, "contextMenu"),
+        ]
+        if #available(macOS 15.0, *) {
+            known += [(.columnResize, "resizeLeftRight"), (.rowResize, "resizeUpDown"), (.zoomIn, "zoomIn"), (.zoomOut, "zoomOut")]
+            // (position, both ways, pointing outward, pointing inward)
+            let positions: [(NSCursor.FrameResizePosition, String, String, String)] = [
+                (.left, "resizeLeftRight", "resizeW", "resizeE"), (.right, "resizeLeftRight", "resizeE", "resizeW"),
+                (.top, "resizeUpDown", "resizeN", "resizeS"), (.bottom, "resizeUpDown", "resizeS", "resizeN"),
+                (.topLeft, "resizeNWSE", "resizeNW", "resizeSE"), (.bottomRight, "resizeNWSE", "resizeSE", "resizeNW"),
+                (.topRight, "resizeNESW", "resizeNE", "resizeSW"), (.bottomLeft, "resizeNESW", "resizeSW", "resizeNE"),
+            ]
+            for (position, both, outward, inward) in positions {
+                known.append((.frameResize(position: position, directions: .all), both))
+                known.append((.frameResize(position: position, directions: .outward), outward))
+                known.append((.frameResize(position: position, directions: .inward), inward))
+            }
+        }
+        return known
+    }
+
+    private let kindsBySignature: [UInt64: String]
+    private let kindsByAlpha: [UInt64: String]
+    private let kindsByShape: [CursorShape: String]
+    /// Point sizes of the system cursors of each shape. A cursor of a known shape is only read by shape when it is larger.
+    private let systemSizesByShape: [CursorShape: CGFloat]
+    private let telemetryDirectoryURL: URL
+    private var recordedImages = RecordedCursorImageIndex()
+    private var recordedKindsBySignature: [UInt64: String] = [:]
 
     public init(
         telemetryDirectoryURL: URL,
         captureLogicalBounds: CGRect
     ) {
+        let known = Self.knownSystemCursors()
+        var bySignature: [UInt64: String] = [:]
+        // Kinds whose alpha is the same (not allowed and copy, zoom in and out) are left out, so a recolored one is kept
+        // as a picture rather than read as the other.
+        var byAlpha: [UInt64: String?] = [:]
+        var byShape: [CursorShape: String] = [:]
+        var sizes: [CursorShape: CGFloat] = [:]
+        for (cursor, kind) in known {
+            let shape = CursorShape(cursor)
+            if let rep = Self.smallestBitmap(cursor) {
+                if let signature = Self.pixelSignature(rep) { bySignature[signature] = kind }
+                if let alpha = Self.pixelSignature(rep, alphaOnly: true) {
+                    if let existing = byAlpha[alpha] {
+                        if existing != kind { byAlpha[alpha] = .some(nil) }
+                    } else {
+                        byAlpha[alpha] = kind
+                    }
+                }
+            }
+            if byShape[shape] == nil { byShape[shape] = kind }
+            sizes[shape] = max(sizes[shape] ?? 0, cursor.image.size.height)
+        }
+        kindsBySignature = bySignature
+        kindsByAlpha = byAlpha.compactMapValues { $0 }
+        kindsByShape = byShape
+        systemSizesByShape = sizes
+        self.telemetryDirectoryURL = telemetryDirectoryURL
         self.cursorAppender = JSONLinesAppender(fileURL: telemetryDirectoryURL.appendingPathComponent("cursor.jsonl"))
         self.clicksAppender = JSONLinesAppender(fileURL: telemetryDirectoryURL.appendingPathComponent("clicks.jsonl"))
         self.keysAppender = JSONLinesAppender(fileURL: telemetryDirectoryURL.appendingPathComponent("keys.jsonl"))
@@ -171,10 +271,50 @@ public final class TelemetryRecorder {
 
     private func detectCurrentSystemCursorKind() -> String {
         guard let current = NSCursor.currentSystem else { return "arrow" }
-        let kind = knownCursorKinds[CursorShape(current)] ?? "arrow"
-        if kind == "openHand", current.image.tiffRepresentation == closedHandImageData {
-            return "closedHand"
+        let rep = Self.smallestBitmap(current)
+        let signature = rep.flatMap { Self.pixelSignature($0) }
+        if let signature, let kind = kindsBySignature[signature] ?? recordedKindsBySignature[signature] { return kind }
+        if let rep, let alpha = Self.pixelSignature(rep, alphaOnly: true), let kind = kindsByAlpha[alpha] { return kind }
+        let shape = CursorShape(current)
+        if let kind = kindsByShape[shape], current.image.size.height > (systemSizesByShape[shape] ?? 0) + 0.5 { return kind }
+        if let rep, CursorSpriteProvider.isSystemBusyCursor(rep) {
+            if let signature { recordedKindsBySignature[signature] = "progress" }
+            return "progress"
         }
+        return signature.flatMap { recordImage(of: current, signature: $0) } ?? kindsByShape[shape] ?? "arrow"
+    }
+
+    /// Writes an unrecognized cursor's largest bitmap to `cursors/<id>.png` and lists it in `cursor-images.json`
+    /// (`spec/02` §3.1). Runs once per picture, on the telemetry queue. Nil past `maxImages` or when writing fails.
+    private func recordImage(of cursor: NSCursor, signature: UInt64) -> String? {
+        guard recordedImages.images.count < RecordedCursorImageIndex.maxImages else { return nil }
+        let size = cursor.image.size
+        guard size.width > 0, size.height > 0,
+              let largest = cursor.image.representations.compactMap({ $0 as? NSBitmapImageRep }).max(by: { $0.pixelsWide < $1.pixelsWide })
+                ?? Self.drawnBitmap(cursor.image, scale: 4),
+              let png = largest.representation(using: .png, properties: [:]) else { return nil }
+        let id = String(format: "%016llx", signature)
+        let file = "\(RecordedCursorImageIndex.folderName)/\(id).png"
+        do {
+            let folder = telemetryDirectoryURL.appendingPathComponent(RecordedCursorImageIndex.folderName, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try png.write(to: telemetryDirectoryURL.appendingPathComponent(file), options: .atomic)
+            recordedImages.images.append(RecordedCursorImageIndex.Entry(
+                id: id,
+                file: file,
+                hotspot01: Point01(x: cursor.hotSpot.x / size.width, y: cursor.hotSpot.y / size.height),
+                pointWidth: size.width,
+                pointHeight: size.height
+            ))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(recordedImages).write(
+                to: telemetryDirectoryURL.appendingPathComponent(RecordedCursorImageIndex.fileName), options: .atomic)
+        } catch {
+            return nil
+        }
+        let kind = RecordedCursorImageIndex.kindPrefix + id
+        recordedKindsBySignature[signature] = kind
         return kind
     }
 

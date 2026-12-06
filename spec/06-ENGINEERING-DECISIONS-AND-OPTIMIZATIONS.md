@@ -622,20 +622,22 @@ because the app would still be making and carrying a copy of an operating system
 - Every theme is drawn in code by `tools/generate_cursor_assets.py`. Do not bundle, trace or take coordinates from cursors
   of an operating system or another app, and do not add a theme that reads the system cursor. A later "import my own
   cursor" feature is fine, since the user then picks the file.
-- Theme ids, in inspector order: `classic-dark` (default), `classic-light`, `rounded`, `dart`, `dart-color`, `outline`,
-  `ring`, `pixel`, `touch`. Names are neutral; none uses an operating system's name.
+- Theme ids, in inspector order: `classic`, `classic-dark`, `classic-light`, `rounded`, `dart`, `dart-color`, `outline`,
+  `ring`, `pixel`, `touch`. Names are neutral; none uses an operating system's name. A new project starts on `classic`
+  on macOS and `classic-light` on Windows (ADR-114).
 - Both platforms render the same SVG files, so sprites use only what CoreSVG and Direct2D both draw: outlines are a
   separate layer under the fill (no `paint-order`), opacity uses `fill-opacity` / `stroke-opacity` (no `rgba()`), and every
   file has the same shadow (black 50%, stdDeviation 3, dy 2.4) because Direct2D ignores SVG filters and adds that shadow
   itself.
-- Hands, I-beam and cross are drawn per pointer variant where the theme has colors. For a non-pointer kind, pick the sprite
+- Hands, I-beam, cross and the kinds of ADR-115 are drawn per pointer variant where the theme has colors. For a non-pointer kind, pick the sprite
   with the selected pointer's variant number, then the first sprite of that kind, then the selected pointer. `ring` and
   `touch` have pointer sprites only, so they stay the same shape for every cursor kind.
 
 ### Migration
 `arrow` no longer exists. When a saved `CursorConfig` is decoded (`CursorThemePreset.migrateLegacyTheme`), `arrow` with
 variant `pointer-2` becomes `classic-light`, any other `arrow` becomes `classic-dark`, and the variant is cleared.
-Other unknown ids still normalize to the default, and ids starting with `touch` to `touch`. `rounded` and `touch` keep their ids and
+Other unknown ids, and a config without `themeId`, normalize to `classic-dark` on both platforms (not to the new-project
+theme, which differs per platform, ADR-114), and ids starting with `touch` to `touch`. `rounded` and `touch` keep their ids and
 variant ids.
 
 ### Fixtures
@@ -1384,7 +1386,7 @@ With a virtual background, the main thread's response time during an export went
 
 ## 73. ADR-73: Detecting the Cursor Kind
 
-`NSCursor.currentSystem` returns a new object on every call, so comparing it with `NSCursor.iBeam` was never true and every recording stored `arrow`. A cursor is now recognized by its hotspot and aspect, as ratios so an enlarged system pointer still matches. Open and closed hand share a shape and are told apart by their image data. Unknown cursors stay `arrow`.
+`NSCursor.currentSystem` returns a new object on every call, so comparing it with `NSCursor.iBeam` was never true and every recording stored `arrow`. A cursor is now recognized by its hotspot and aspect, as ratios so an enlarged system pointer still matches. Open and closed hand share a shape and are told apart by their image data. Unknown cursors stay `arrow`. ADR-115 matches by pixels first and keeps this as the fallback.
 
 The recorder writes the names in `spec/02` §3.1 (`pointingHand`, `iBeam`, `openHand`, `closedHand`). It used to write `pointer` for the hand, which the renderer read as the arrow sprite (also named `pointer`), so links showed an arrow. The renderer now reads a recorded `pointer` as the hand, which fixes recordings made that way on either platform. The Windows recorder still writes `pointer` and its renderer still maps it to the arrow (`spec/05`).
 
@@ -1921,3 +1923,113 @@ A user on an Intel HD Graphics 5500 (Windows 10, 4 GB) could record, but the edi
 - **Fix.** `LayerFormat.Of(device)` checks `CheckFormatSupport(B8G8R8A8_UNorm)` for typed UAV, render target and sampling, and picks `R8G8B8A8_UNorm` when any is missing. Layers, the working texture, the Direct2D target bitmap over a layer and the preview's swap chain (flip model takes RGBA) follow it; `ImageTexture.ReadBack` reads the texture's own format and swaps red and blue for RGBA, so files keep BGRA bytes. Shaders read and write `float4`, so they do not change. GPUs that can write BGRA keep it.
 - **Checked:** with `NS_LAYER_FORMAT=rgba` (forces the fallback on any GPU) all 43 rendering tests pass and the per-frame fixture scores are identical to BGRA; the app's preview shows the right colors.
 - **Not checked:** the user's machine. A failed export already wrote an `error-*.txt` file with the stack, GPU and driver; a preview that stopped did not (the render and decode threads dropped the exception). `PreviewRenderer.Failed` and `VideoPlaybackSource.Failed` now pass it on and the editor writes it too. Settings > General > Troubleshooting > Open log folder has the files; Copy crash report takes only the newest `crash-*` file.
+
+## 114. ADR-114: Classic Theme and a New-Project Theme per Platform
+
+`classic-dark` draws every kind dark and `classic-light` every kind light, so a link hover only changed the shape. The
+usual style on macOS is a dark arrow with a light hand, which reads as a change of state; on Windows every cursor is light.
+
+- **`classic` theme.** Same shapes as the other two classic themes: the arrow, I-beam and cross of `classic-dark`, and the
+  pointing and closed hands of `classic-light`, byte for byte. It is generated, like every theme (ADR-29), and is first
+  in the inspector. Users on either platform can pick any of the three.
+- **Tooltips.** Theme cards show only the arrow, so Classic and Classic Dark look alike. Every theme card has its name as a
+  tooltip, and those two add a line on the hand. Variant cards show their color name.
+- **New projects.** `CursorThemePreset.defaultThemeId` is the theme a new project and the built-in presets start on:
+  `classic` on macOS, `classic-light` on Windows, to match the system the user records on. Projects and saved presets keep
+  their own `themeId`, so nothing that exists changes.
+- **Fallback.** A config without `themeId` and an unknown id use `fallbackThemeId` (`classic-dark`), the same on both
+  platforms, so a project still renders the same wherever it is opened. Before this change both were the default.
+
+## 115. ADR-115: More Cursor Kinds
+
+Only the arrow, hand, I-beam, crosshair and a fist were drawn. Every other cursor, a resize edge, a disabled button, a
+drag that copies, showed as the arrow, and grab and grabbing were the same fist.
+
+- **Kinds.** `spec/02` §3.1 lists them. Sprite files use the kinds `openhand`, `resizeew`, `resizens`, `resizenwse`,
+  `resizenesw`, the one-way `resizen`, `resizes`, `resizee`, `resizew`, `resizene`, `resizenw`, `resizese`, `resizesw`
+  (one head, so an edge that only shrinks or only grows does not show two), `move`, `notallowed`, `wait`, `progress`, `help`, `copy`, `link`, `contextmenu`, `zoomin`, `zoomout`.
+  `progress`, `help`, `copy`, `link` and `contextmenu` are the theme's own arrow with a small badge at its lower right,
+  so their hotspot is the arrow's; the others are centered (the magnifier's hotspot is the lens center). `wait` and
+  `progress` are a turning ring (ADR-117).
+- **Drawing.** `tools/generate_cursor_assets.py` describes each shape as a union of simple parts (polygons, circles,
+  rings, round-ended bars) plus glyph lines. Outlines of all parts go under all fills, which merges them into one
+  silhouette. The same description is rasterized into the Pixel theme's bitmaps (a cell is filled when its center is
+  inside, outlined when a side touches a filled cell). The open hand is the exception: one hand-drawn contour like the
+  pointing hand (pinky edge running straight into the palm, thumb joined the same way), and a hand-drawn Pixel bitmap,
+  since a rasterized one merged the middle fingers. Pixel has no badges, and Outline no open hand.
+- **Classic magnifier.** Classic and Classic Light draw zoom in and out as the system does: a light lens with a dark
+  outline and glyph, and a dark handle with a light halo (`light_zoom`). Classic Dark keeps a dark lens.
+- **Fallback when a theme lacks a kind:** the open hand uses the closed hand, a one-way resize arrow the two-way one on
+  its axis, everything else the arrow (as before for
+  unknown kinds). `ring` and `touch` still draw their pointer for every kind. Custom pictures still replace only the
+  arrow and the hand.
+- **Recording, macOS.** `NSCursor.currentSystem` is matched against the system cursors by a hash of the pixels of its
+  smallest bitmap (about 0.2 ms, as cheap as reading the cursor), built once from `NSCursor` (`arrow`, the hands,
+  `resize*`, `operationNotAllowed`, `dragCopy`, `dragLink`, `contextualMenu`, and on macOS 15 `columnResize`,
+  `rowResize`, `frameResize` and `zoomIn`/`zoomOut`). `resizeLeft`/`Right`/`Up`/`Down` and `frameResize` with
+  `.outward` (pointing at its position) or `.inward` (pointing away) give the one-way kinds. All 44 map to their kind with no clash. Pixels differ when the
+  pointer is enlarged or recolored in Accessibility, so the old hotspot-and-aspect match is the fallback; cursors that
+  share a shape then read as the first listed (arrow, open hand). macOS has no public wait, progress, help or move
+  cursor; apps that draw their own cursors (browsers for CSS `grab`, `help`, `wait`...) are kept as pictures (ADR-116).
+- **Recording, Windows.** By handle, as before, for `IDC_SIZEWE`, `IDC_SIZENS`, `IDC_SIZENWSE`, `IDC_SIZENESW`,
+  `IDC_SIZEALL` (move), `IDC_NO`, `IDC_WAIT`, `IDC_APPSTARTING` (progress), `IDC_HELP`. The Windows recorder used to
+  write `IDC_SIZEALL` as `openHand`; Windows has no system open hand. Old Windows recordings therefore show an open hand
+  where the move cursor was; they cannot be told apart from macOS recordings, so they are not migrated.
+- **Old recordings** keep what they recorded: kinds that were written as `arrow` stay the arrow. `openHand` from macOS
+  recordings now draws the open hand.
+
+## 116. ADR-116: Unrecognized Cursors Are Kept as Pictures
+
+Apps draw cursors of their own (a browser's CSS `grab`, `cell` or `help`, a design tool's pen), which no theme has. They
+used to show as the arrow. They are now saved the first time they appear and drawn as they were. ADR-29 rules out
+shipping or reading the system's cursors as a theme; this is the user's own recording, like a custom cursor they pick.
+
+- **Order of recognition (macOS).** Pixels of the smallest bitmap (a known system cursor); its alpha alone (a system
+  cursor recolored in Accessibility; kinds whose alpha is the same, not allowed and copy, zoom in and out, are left
+  out); hotspot and aspect when the cursor is larger than the system cursor of that shape (an enlarged pointer); and
+  otherwise a picture. A cursor image with no bitmap (PDF, drawing handler) is drawn into one first.
+- **Saving.** On the telemetry queue, once per picture: the largest bitmap (or the image drawn at 4x) as PNG in
+  `telemetry/cursors/<id>.png`, then `cursor-images.json` is rewritten. The id is FNV-1a 64 of the smallest bitmap's
+  pixels, so the same cursor gets the same id and is matched by a dictionary lookup on later samples. At most 32
+  pictures: an animated cursor would add one per frame.
+- **Drawing.** `CursorSpriteProvider.recordedCursorImage` rasterizes the picture into the same 256 px square as a theme
+  sprite, hotspot at the same fraction, at 256 / 48 px per point (shrunk to fit above 48 pt). The system arrow is 40 pt
+  tall, so a recorded cursor keeps its size next to the theme arrow, and size, tilt, rotation and clicks work as for a
+  sprite. It comes before a custom picture and the theme. No finger fold, since it is not a theme hand.
+- **Option.** `cursor.keepRecordedCursors` (on by default; Cursor > "Keep other cursors as recorded") turns it off, for
+  a video in one style; then, and with "Always use pointer cursor", they draw as the arrow.
+- **Not covered.** A recolored cursor whose alpha matches no system cursor, and an enlarged one of an unknown shape, are
+  kept as pictures; a custom cursor larger than a system cursor of the same hotspot and aspect reads as that kind.
+
+## 117. ADR-117: Wait and Progress Cursors Turn
+
+The busy cursors were an hourglass and an arrow with a small hourglass, standing still. A busy cursor reads as busy when
+it moves, so they are now a ring with a gap that turns. The ring is our own drawing in each theme's colors, not the
+system's.
+
+- **Sprites.** `wait` is the ring (radius 19, band 8, a 270° arc from the top, so the gap is at the upper left) and
+  `progress` the theme arrow with a small ring at the badge spot (73, 73). Both are whole cursors with the ring at rest,
+  for inspector previews and any renderer that does not turn it. `waitspinner` and `progressspinner` are the ring alone,
+  without the shadow filter; their hotspot is the point the ring turns around.
+- **Drawing.** When the theme has `<kind>spinner` for the variant, the renderer draws the base (nothing for wait, the
+  theme pointer for progress), then the ring turned clockwise around its hotspot, then the ring's shadow made the way the
+  SVG filter makes it (alpha × 0.5, blur 3, down 2.4, in view box units). The shadow is added after turning so it stays
+  below the ring instead of circling it. The hotspot is the whole cursor's (`wait`, `progress`).
+- **Speed.** The angle comes from the timeline time: one turn per second. The export matches the preview, and a frame
+  looks the same however it is reached.
+- **Pixel.** A turned cell would leave the grid, so Pixel does not turn. `wait` is eight 2 x 2 dots on a circle and
+  `progress` the Pixel arrow with a ring of eight single cells (around a 2 x 2 hole) at its lower right. The darkest dot
+  steps clockwise and the two behind it fade toward the outline color, the rest further. `waitstep0`..`waitstep7` and
+  `progressstep0`..`progressstep7` are those frames, without the shadow filter; the renderer shows step
+  `floor(turns × 8) mod 8`, so the dot also goes round once a second, with the same shadow added after. A theme with
+  `<kind>step0` uses steps; otherwise `<kind>spinner` turns.
+- **Themes.** Every theme with the ADR-115 kinds. Ring and Touch draw their pointer, as for every kind.
+- **Recording.** Windows writes `wait` and `progress` for `IDC_WAIT` and `IDC_APPSTARTING`. macOS has no public busy
+  cursor, but browsers show the system's busy cursor (an arrow with a turning ball) for CSS `wait` and `progress`, and
+  `NSCursor.currentSystem` returns one frame of it. A cursor that is not a known system cursor is compared, once per
+  picture, with the frames of `HIServices.framework/Resources/cursors/busybutclickable/cursor.pdf` drawn at its size
+  (premultiplied RGBA, mean difference under 2.5%; color matters, since copy and not allowed share its outline and badge
+  corner, at about 5% and 7%). A match is written as `progress`. Recordings made before this keep it as a picture; the
+  editor runs the same check on recorded pictures and draws a match as `progress`. When an app stops responding,
+  `NSCursor.currentSystem` kept returning the arrow in a test, so that spinning cursor is not expected to show up.
+  Not confirmed on screen.

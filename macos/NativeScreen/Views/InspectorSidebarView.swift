@@ -1184,6 +1184,7 @@ public struct InspectorSidebarView: View {
                                                     .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                             }
                                             .buttonStyle(.plain)
+                                            .appTooltip(CursorThemePreset.variantName(themeId: activeTheme.id, variantNumber: variant.variantNumber)?.localizedUI ?? "")
                                             .id(variant.id)
                                         }
                                     }
@@ -1228,6 +1229,17 @@ public struct InspectorSidebarView: View {
                         set: { v in session.mutate { $0.cursor.alwaysUsePointer = v } }
                     )
                 )
+
+                inspectorToggleRow(
+                    title: "Keep other cursors as recorded",
+                    icon: nil,
+                    description: "Cursors the style above doesn't draw, like an app's own, show as they were.",
+                    isOn: Binding(
+                        get: { session.document.cursor.keepRecordedCursors },
+                        set: { v in session.mutate { $0.cursor.keepRecordedCursors = v } }
+                    )
+                )
+                .disabled(session.document.cursor.alwaysUsePointer)
 
                 inspectorDivider
 
@@ -6934,6 +6946,39 @@ private struct SpringPhysicsDemoDotView: View {
     }
 }
 
+/// The app's own tooltip bubble on a view that is not an `InstantTooltipButton`. `text` is already translated.
+private struct AppTooltipModifier: ViewModifier {
+    let text: String
+    @Environment(\.isTooltipAndHoverBlocked) private var isTooltipAndHoverBlocked
+    @State private var anchorView: NSView?
+
+    func body(content: Content) -> some View {
+        content
+            .background(TooltipScreenRectProbe { anchorView = $0 })
+            .onHover { hovering in
+                guard hovering, !text.isEmpty, !isTooltipAndHoverBlocked, let view = anchorView, let window = view.window else {
+                    SharedFloatingTooltipWindowController.shared.hideTooltip(ifOwnedBy: anchorView)
+                    return
+                }
+                SharedFloatingTooltipWindowController.shared.showTooltip(
+                    text: text,
+                    edge: .top,
+                    forButtonScreenRect: window.convertToScreen(view.convert(view.bounds, to: nil)),
+                    ownerView: view
+                )
+            }
+            .onDisappear {
+                SharedFloatingTooltipWindowController.shared.hideTooltip(ifOwnedBy: anchorView)
+            }
+    }
+}
+
+private extension View {
+    func appTooltip(_ text: String) -> some View {
+        modifier(AppTooltipModifier(text: text))
+    }
+}
+
 /// Interactive Cursor Style card that displays the active cursor SVG sprite (and cycles through its variants on hover when unselected).
 private struct CursorStyleHorizontalCardView: View {
     let theme: CursorThemePreset
@@ -6988,6 +7033,7 @@ private struct CursorStyleHorizontalCardView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .appTooltip(theme.tooltip)
         .accessibilityLabel(Text(theme.name.localizedUI))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { hovering in

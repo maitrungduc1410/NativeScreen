@@ -24,11 +24,15 @@ public struct CursorThemePreset: Identifiable, Equatable, Sendable {
     public let pointerVariants: [CursorVariantDescriptor]
     public let allSprites: [CursorVariantDescriptor]
 
-    public static let defaultThemeId = "classic-dark"
+    /// Theme of a new project. Windows starts on `classic-light`, its own cursor style (`spec/06` ADR-114).
+    public static let defaultThemeId = "classic"
+    /// Theme for a saved config without one and for ids this build does not know. The same on both platforms, so a
+    /// project still looks the same wherever it is opened.
+    public static let fallbackThemeId = "classic-dark"
 
     /// Display order in the Cursor inspector; unknown sets follow alphabetically.
     public static let preferredOrder: [String] = [
-        "classic-dark", "classic-light", "rounded", "dart", "dart-color", "outline", "ring", "pixel", "touch"
+        "classic", "classic-dark", "classic-light", "rounded", "dart", "dart-color", "outline", "ring", "pixel", "touch"
     ]
 
     public static let allThemes: [CursorThemePreset] = loadAllBundledThemes()
@@ -36,20 +40,42 @@ public struct CursorThemePreset: Identifiable, Equatable, Sendable {
     public static func theme(withId id: String) -> CursorThemePreset {
         let normalized = normalizeThemeId(id)
         return allThemes.first(where: { $0.id == normalized })
-            ?? allThemes.first(where: { $0.id == defaultThemeId })
+            ?? allThemes.first(where: { $0.id == fallbackThemeId })
             ?? allThemes[0]
     }
 
     /// Maps theme ids saved by older builds onto the current themes.
     public static func normalizeThemeId(_ id: String) -> String {
         if allThemes.contains(where: { $0.id == id }) { return id }
-        return id.hasPrefix("touch") ? "touch" : defaultThemeId
+        return id.hasPrefix("touch") ? "touch" : fallbackThemeId
     }
 
     /// Maps the retired `arrow` theme, whose two variants became separate themes, when a saved config is decoded.
     public static func migrateLegacyTheme(themeId: String, variantId: String?) -> (themeId: String, variantId: String?) {
         guard themeId == "arrow" else { return (themeId, variantId) }
         return (variantId == "pointer-2" ? "classic-light" : "classic-dark", nil)
+    }
+
+    /// Tooltip of the theme's card: its name, and for the two dark classic themes a line on how the hand differs,
+    /// since their cards show the same arrow.
+    public var tooltip: String {
+        let note: String? = switch id {
+        case "classic": "Dark arrow, light hand over links"
+        case "classic-dark": "Dark arrow, dark hand over links"
+        default: nil
+        }
+        return [name.localizedUI, note?.localizedUI].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    /// Name of a pointer variant, as drawn by `tools/generate_cursor_assets.py`.
+    public static func variantName(themeId: String, variantNumber: Int) -> String? {
+        let names: [String] = switch themeId {
+        case "rounded": ["Dark", "Light", "Purple", "Blue"]
+        case "dart-color", "ring": ["Purple", "Blue", "Coral", "Green"]
+        case "dart", "outline", "pixel", "touch": ["Dark", "Light"]
+        default: []
+        }
+        return names.indices.contains(variantNumber - 1) ? names[variantNumber - 1] : nil
     }
 
     // MARK: - Bundle Discovery
@@ -158,6 +184,7 @@ public struct CursorThemePreset: Identifiable, Equatable, Sendable {
 
     private static func displayName(forSetId setId: String) -> String {
         switch setId {
+        case "classic": return "Classic"
         case "classic-dark": return "Classic Dark"
         case "classic-light": return "Classic Light"
         case "dart-color": return "Dart Color"
@@ -260,6 +287,70 @@ public final class CursorSpriteProvider {
         return CursorThemePreset.theme(withId: themeId).allSprites.contains { $0.kind == "pointinghand" }
     }
 
+    /// The turning ring of a wait or progress cursor (`spec/06` ADR-117). The renderer draws `base`, then `ring` turned
+    /// around `center01` for the time in the video (or, with `steps`, the step for that time, unturned), then the
+    /// ring's shadow, which the ring sprite leaves out so the shadow does not turn with it.
+    public struct Spinner {
+        /// Under the ring: the theme pointer for progress, nothing for wait.
+        public let base: CIImage?
+        public let ring: CIImage
+        /// Hotspot of the whole cursor (the pointer's for progress, the ring's center for wait).
+        public let hotspot01: Point01
+        public let center01: Point01
+        /// Pixel: frames in which the dark dot steps clockwise, shown in turn instead of turning `ring`, so cells stay on
+        /// their grid. Empty for a ring that turns.
+        public let steps: [CIImage]
+    }
+
+    /// One smooth turn takes this long. Pixel's dot goes round in the same time.
+    public static let spinnerTurnSeconds = 1.0
+
+    private var spinnerCache: [String: Spinner] = [:]
+    private var recordedKindCache: [String: String] = [:]
+
+    /// Nil when the kind is not wait or progress, or the theme draws no ring for it (it then has a still sprite, or falls
+    /// back to the arrow).
+    public func spinner(themeId: String, variantId: String?, alwaysUsePointer: Bool, cursorType: String) -> Spinner? {
+        guard !alwaysUsePointer else { return nil }
+        let kind = mapTelemetryCursorKind(cursorType)
+        guard kind == "wait" || kind == "progress" else { return nil }
+        let themeId = CursorThemePreset.normalizeThemeId(themeId)
+        let cacheKey = "\(themeId)__\(variantId ?? "default")__\(kind)"
+        lock.lock()
+        if let cached = spinnerCache[cacheKey] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let theme = CursorThemePreset.theme(withId: themeId)
+        let variantNumber = variantId.flatMap { id in theme.pointerVariants.first(where: { $0.id == id })?.variantNumber }
+        func layer(_ spriteKind: String) -> (image: CIImage, hotspot01: Point01)? {
+            let sprites = theme.allSprites.filter { $0.kind == spriteKind }
+            guard let descriptor = sprites.first(where: { $0.variantNumber == variantNumber }) ?? sprites.first,
+                  let svg = NSImage(contentsOf: descriptor.fileURL) else { return nil }
+            let cg = rasterizeNSImage(svg, pixelSize: 256, extraScale: 1.0, hotspot01: descriptor.hotspot01,
+                                      centerInPreviewBox: false)
+            return (CIImage(cgImage: cg), descriptor.hotspot01)
+        }
+        var steps: [CIImage] = []
+        while let step = layer("\(kind)step\(steps.count)") { steps.append(step.image) }
+        guard let ring = steps.first.map({ (image: $0, hotspot01: Point01(x: 0.5, y: 0.5)) }) ?? layer(kind + "spinner")
+        else { return nil }
+        let whole = ciCursorImage(themeId: themeId, variantId: variantId, cursorType: cursorType)
+        let spinner = Spinner(
+            base: kind == "progress" ? ciCursorImage(themeId: themeId, variantId: variantId, cursorType: "arrow").image : nil,
+            ring: ring.image,
+            hotspot01: whole.hotspot01,
+            center01: ring.hotspot01,
+            steps: steps
+        )
+        lock.lock()
+        spinnerCache[cacheKey] = spinner
+        lock.unlock()
+        return spinner
+    }
+
     /// The custom picture for a recorded cursor kind, if the user set one for it.
     public static func customImage(for cursorType: String, config: CursorConfig) -> CustomCursorImage? {
         if config.alwaysUsePointer { return config.customPointer }
@@ -291,6 +382,112 @@ public final class CursorSpriteProvider {
         return result
     }
 
+    /// A cursor kept as a picture when it was recorded (`image:<id>`), rasterized like a theme sprite: a 256 px square
+    /// with the picture's hotspot at the same fraction of it, at 256 / 48 px per point, so the system arrow (40 pt
+    /// tall) fills about what a theme arrow fills. Nil for other kinds and when the picture is missing.
+    public func recordedCursorImage(kind: String, packageURL: URL) -> (image: CIImage, hotspot01: Point01)? {
+        guard let id = RecordedCursorImageIndex.imageId(inKind: kind) else { return nil }
+        let telemetryURL = packageURL.appendingPathComponent("recording/telemetry", isDirectory: true)
+        let cacheKey = "recorded__\(telemetryURL.path)__\(id)"
+        lock.lock()
+        if let cached = ciCache[cacheKey] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let indexData = try? Data(contentsOf: telemetryURL.appendingPathComponent(RecordedCursorImageIndex.fileName)),
+              let index = try? JSONDecoder().decode(RecordedCursorImageIndex.self, from: indexData),
+              let entry = index.images.first(where: { $0.id == id }),
+              let picture = NSImage(contentsOf: telemetryURL.appendingPathComponent(entry.file)),
+              entry.pointWidth > 0, entry.pointHeight > 0 else { return nil }
+        let pixelSize = 256.0
+        let fitScale = min(pixelSize / entry.pointWidth, pixelSize / entry.pointHeight)
+        picture.size = NSSize(width: entry.pointWidth, height: entry.pointHeight)
+        // A cursor larger than 48 pt is shrunk to fit the square.
+        let pixelsPerPoint = min(pixelSize / 48.0, fitScale)
+        let cg = rasterizeNSImage(picture, pixelSize: Int(pixelSize), extraScale: pixelsPerPoint / fitScale,
+                                  hotspot01: entry.hotspot01, centerInPreviewBox: false)
+        let result = (image: CIImage(cgImage: cg), hotspot01: entry.hotspot01)
+        lock.lock()
+        ciCache[cacheKey] = result
+        lock.unlock()
+        return result
+    }
+
+    /// The system's busy cursor (an arrow with a turning ball). AppKit has no public `NSCursor` for it, but browsers show
+    /// it for CSS `wait` and `progress`. Each new picture is compared once with the frames of the system's own drawing of
+    /// it, at the picture's size so a larger pointer still matches. Colors count: copy and not allowed have the same
+    /// outline with a badge in the same corner (`spec/06` ADR-117).
+    private static let busyCursorPage: CGPDFPage? = CGPDFDocument(URL(fileURLWithPath:
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/Resources/cursors/busybutclickable/cursor.pdf"
+    ) as CFURL)?.page(at: 1)
+
+    public static func isSystemBusyCursor(_ rep: NSBitmapImageRep) -> Bool {
+        guard let page = busyCursorPage else { return false }
+        let strip = page.getBoxRect(.mediaBox)
+        let frameHeight = strip.width * 40 / 28, frames = Int((strip.height / frameHeight).rounded())
+        let width = rep.pixelsWide, height = rep.pixelsHigh
+        guard frames > 0, width > 0, height > 0,
+              abs(Double(width) / Double(height) - strip.width / frameHeight) < 0.03 else { return false }
+        // Premultiplied RGBA, rows from the top, as the context below stores them.
+        var picture = [Int](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let a = color.alphaComponent, i = (y * width + x) * 4
+                picture[i] = Int((color.redComponent * a * 255).rounded())
+                picture[i + 1] = Int((color.greenComponent * a * 255).rounded())
+                picture[i + 2] = Int((color.blueComponent * a * 255).rounded())
+                picture[i + 3] = Int((a * 255).rounded())
+            }
+        }
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        let scale = CGFloat(width) / strip.width
+        for frame in 0..<frames {
+            context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            context.saveGState()
+            context.scaleBy(x: scale, y: scale)
+            // Frames run down the strip; PDF space starts at the bottom.
+            context.translateBy(x: 0, y: -(strip.height - frameHeight * CGFloat(frame + 1)))
+            context.drawPDFPage(page)
+            context.restoreGState()
+            var difference = 0
+            for i in 0..<picture.count { difference += abs(Int(pixels[i]) - picture[i]) }
+            if Double(difference) / Double(picture.count * 255) < 0.025 { return true }
+        }
+        return false
+    }
+
+    /// The kind to draw for a recorded kind. A picture of the system's busy cursor, kept by a recording made before the
+    /// recorder knew that cursor, draws as `progress` (`spec/06` ADR-117). Checked once per picture.
+    public func drawnKind(_ kind: String, packageURL: URL) -> String {
+        guard let id = RecordedCursorImageIndex.imageId(inKind: kind) else { return kind }
+        let telemetryURL = packageURL.appendingPathComponent("recording/telemetry", isDirectory: true)
+        let cacheKey = "\(telemetryURL.path)__\(id)"
+        lock.lock()
+        if let cached = recordedKindCache[cacheKey] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        var drawn = kind
+        if let indexData = try? Data(contentsOf: telemetryURL.appendingPathComponent(RecordedCursorImageIndex.fileName)),
+           let index = try? JSONDecoder().decode(RecordedCursorImageIndex.self, from: indexData),
+           let entry = index.images.first(where: { $0.id == id }),
+           let data = try? Data(contentsOf: telemetryURL.appendingPathComponent(entry.file)),
+           let rep = NSBitmapImageRep(data: data),
+           Self.isSystemBusyCursor(rep) {
+            drawn = "progress"
+        }
+        lock.lock()
+        recordedKindCache[cacheKey] = drawn
+        lock.unlock()
+        return drawn
+    }
+
     private func mapTelemetryCursorKind(_ rawKind: String) -> String {
         switch rawKind {
         // `pointer` here is a recorded kind, the hand that both recorders wrote before following `spec/02`.
@@ -299,8 +496,38 @@ public final class CursorSpriteProvider {
         case "pointingHand", "pointinghand", "pointer": return "pointinghand"
         case "iBeam", "ibeam", "ibeamstroke": return "ibeamstroke"
         case "crosshair", "cross": return "cross"
-        case "closedHand", "closedhand", "openHand", "openhand": return "closedhand"
+        case "closedHand", "closedhand": return "closedhand"
+        case "openHand", "openhand": return "openhand"
+        case "resizeLeftRight": return "resizeew"
+        case "resizeUpDown": return "resizens"
+        case "resizeNWSE": return "resizenwse"
+        case "resizeNESW": return "resizenesw"
+        case "resizeN", "resizeS", "resizeE", "resizeW", "resizeNE", "resizeNW", "resizeSE", "resizeSW":
+            return rawKind.lowercased()
+        case "move": return "move"
+        case "notAllowed": return "notallowed"
+        case "wait": return "wait"
+        case "progress": return "progress"
+        case "help": return "help"
+        case "copy": return "copy"
+        case "link": return "link"
+        case "contextMenu": return "contextmenu"
+        case "zoomIn": return "zoomin"
+        case "zoomOut": return "zoomout"
         default: return "pointer"
+        }
+    }
+
+    /// Sprite to use when a theme does not draw a kind: the open hand becomes the closed one, a one-way resize arrow the
+    /// two-way one on its axis, the rest the arrow.
+    private func fallbackSpriteKind(_ kind: String) -> String? {
+        switch kind {
+        case "openhand": return "closedhand"
+        case "resizee", "resizew": return "resizeew"
+        case "resizen", "resizes": return "resizens"
+        case "resizenw", "resizese": return "resizenwse"
+        case "resizene", "resizesw": return "resizenesw"
+        default: return nil
         }
     }
 
@@ -326,8 +553,9 @@ public final class CursorSpriteProvider {
         } else {
             // Hands and bars follow the color of the selected pointer variant when the theme draws them per variant.
             let pointerVariantNumber = variantId.flatMap { id in theme.pointerVariants.first(where: { $0.id == id })?.variantNumber }
-            chosenDescriptor = theme.allSprites.first(where: { $0.kind == mappedKind && $0.variantNumber == pointerVariantNumber })
-                ?? theme.allSprites.first(where: { $0.kind == mappedKind })
+            let drawnKind = theme.allSprites.contains(where: { $0.kind == mappedKind }) ? mappedKind : (fallbackSpriteKind(mappedKind) ?? mappedKind)
+            chosenDescriptor = theme.allSprites.first(where: { $0.kind == drawnKind && $0.variantNumber == pointerVariantNumber })
+                ?? theme.allSprites.first(where: { $0.kind == drawnKind })
                 ?? ( variantId.flatMap { id in theme.pointerVariants.first(where: { $0.id == id }) } )
                 ?? theme.allSprites.first(where: { $0.kind == "pointer" })
                 ?? theme.allSprites.first

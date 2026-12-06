@@ -508,6 +508,8 @@ public struct CursorConfig: Codable, Equatable, Hashable, Sendable {
     public var themeId: String
     public var variantId: String?
     public var alwaysUsePointer: Bool
+    /// Draws cursors kept as pictures when recorded (`image:<id>`, `spec/06` ADR-116) as they were. Off draws the arrow.
+    public var keepRecordedCursors: Bool
     public var smoothMovementEnabled: Bool
     public var spring: SpringConfig
     public var baseRotationDegrees: Double
@@ -528,6 +530,7 @@ public struct CursorConfig: Codable, Equatable, Hashable, Sendable {
         themeId: String = CursorThemePreset.defaultThemeId,
         variantId: String? = nil,
         alwaysUsePointer: Bool = false,
+        keepRecordedCursors: Bool = true,
         smoothMovementEnabled: Bool = true,
         spring: SpringConfig = .defaultCursor,
         baseRotationDegrees: Double = 0.0,
@@ -547,6 +550,7 @@ public struct CursorConfig: Codable, Equatable, Hashable, Sendable {
         self.themeId = themeId
         self.variantId = variantId
         self.alwaysUsePointer = alwaysUsePointer
+        self.keepRecordedCursors = keepRecordedCursors
         self.smoothMovementEnabled = smoothMovementEnabled
         self.spring = spring
         self.baseRotationDegrees = baseRotationDegrees
@@ -568,6 +572,7 @@ public struct CursorConfig: Codable, Equatable, Hashable, Sendable {
         case themeId
         case variantId
         case alwaysUsePointer
+        case keepRecordedCursors
         case smoothMovementEnabled
         case spring
         case baseRotationDegrees
@@ -592,12 +597,13 @@ public struct CursorConfig: Codable, Equatable, Hashable, Sendable {
         self.hidden = try container.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         self.scale = try container.decodeIfPresent(Double.self, forKey: .scale) ?? 1.6
         let theme = CursorThemePreset.migrateLegacyTheme(
-            themeId: try container.decodeIfPresent(String.self, forKey: .themeId) ?? CursorThemePreset.defaultThemeId,
+            themeId: try container.decodeIfPresent(String.self, forKey: .themeId) ?? CursorThemePreset.fallbackThemeId,
             variantId: try container.decodeIfPresent(String.self, forKey: .variantId)
         )
         self.themeId = theme.themeId
         self.variantId = theme.variantId
         self.alwaysUsePointer = try container.decodeIfPresent(Bool.self, forKey: .alwaysUsePointer) ?? false
+        self.keepRecordedCursors = try container.decodeIfPresent(Bool.self, forKey: .keepRecordedCursors) ?? true
         self.smoothMovementEnabled = try container.decodeIfPresent(Bool.self, forKey: .smoothMovementEnabled) ?? true
         self.spring = try container.decodeIfPresent(SpringConfig.self, forKey: .spring) ?? .defaultCursor
         self.baseRotationDegrees = try container.decodeIfPresent(Double.self, forKey: .baseRotationDegrees) ?? 0.0

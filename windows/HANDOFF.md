@@ -27,6 +27,70 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-06, ADR-117: Wait and progress cursors turn (macOS done, Windows to do)
+
+### Writer
+- **Scope:** `wait` and `progress` are now a ring with a gap that turns, in each theme's colors (the hourglass is gone). Decisions in `spec/06` ADR-117.
+  - `tools/generate_cursor_assets.py`: `wait` and `progress` redrawn (ring at rest, with shadow), plus new sprite kinds `waitspinner` (hotspot 50-50) and `progressspinner` (hotspot 73-73): the ring alone, no shadow filter, hotspot = the point it turns around. Pixel instead has `waitstep0`..`waitstep7` (hotspot 50-50) and `progressstep0`..`progressstep7` (hotspot 15-7, the arrow's): eight dots with the dark one a step further each frame, no shadow filter, and its own `progress` (Pixel arrow + small dot ring). 534 files.
+  - `CursorSpriteProvider.spinner(...)` returns base (pointer for progress, none for wait), ring, the cursor hotspot, the turn center and, for Pixel, the step frames.
+  - `MetalFrameCompositor.turningSpinner`: ring turned clockwise by the timeline time (1 turn/s; Pixel shows step `floor(seconds × 8) mod 8` unturned), shadow added after turning (alpha × 0.5, blur sigma 3, down 2.4 view box units), over the base. Used before custom pictures and the theme sprite; never with "Always use pointer cursor".
+- **Windows to do:**
+  - `OverlayRasterizer`: when the mapped kind is `wait` or `progress` and the theme has `waitspinner` / `progressspinner` for the variant, draw the base (nothing / the theme pointer), then the spinner layer rotated clockwise around its file hotspot by `timelineMs`, then the same shadow Direct2D already adds to sprites (`SHADOW_*`), computed from the rotated layer. When the theme has `<kind>step0`, do not rotate: load `<kind>step0`.. until one is missing and draw step `floor(seconds × 8) mod count`, same shadow. Hotspot of the whole cursor is the `wait` / `progress` file's.
+  - The layer depends on time, so the overlay cache for these two kinds must key on the angle (or skip the cache).
+  - Until this lands Windows draws the still `wait` / `progress` files, which look right, just not turning.
+- **Built on macOS:** `NativeScreen` scheme builds. Contact sheet of every theme/variant checked. App renders (MCP `export_frame` on a copy of the sample with `wait` then `progress` samples) at 125 ms apart in Classic, Dart Color and Pixel: the ring turns 45° clockwise each step (Pixel: the dark dot moves one place), progress turns around its badge.
+- **How to verify:** record on Windows while an app starts (`IDC_APPSTARTING`) and while it is busy (`IDC_WAIT`). In the editor the ring turns at one turn per second in preview and in the export; scrubbing to the same time shows the same angle.
+- **macOS only, no Windows work:** browsers on macOS draw CSS `wait` and `progress` with the system busy cursor, which the recorder used to keep as a picture. It now matches it against the system's own drawing and writes `progress`, and the editor does the same for pictures in older recordings. Windows browsers use `IDC_WAIT` and `IDC_APPSTARTING`, which the recorder already maps. The editor-side check needs `busybutclickable/cursor.pdf`, which only macOS has, so Windows does not port it: a macOS recording made before this fix and opened on Windows keeps drawing that cursor as its picture (as recorded, not wrong).
+- **Risks / unsure:** macOS spinning beachball: `NSCursor.currentSystem` kept returning the arrow while a test app hung, but I could not confirm the beachball was on screen in that test.
+
+## 2026-12-05, ADR-116: Unrecognized cursors kept as pictures (macOS done, Windows to do)
+
+### Writer
+- **Scope:** a cursor that is not a known system cursor is saved once as a PNG and drawn as it was. Format in `spec/02` §3.1 (`"c": "image:<id>"`, `telemetry/cursor-images.json`, `telemetry/cursors/<id>.png`), decisions in `spec/06` ADR-116.
+  - `Models/RecordedCursorImages.swift` (new): `RecordedCursorImageIndex`, the JSON model, limits and the `image:` prefix.
+  - `TelemetryRecorder.swift`: recognition order pixels, alpha, larger-than-system shape, else `recordImage` (PNG + index rewrite, max 32). Signatures are FNV-1a 64 so ids are stable.
+  - `CursorSpriteProvider.recordedCursorImage` and `MetalFrameCompositor`: drawn into the 256 px sprite square at 256 / 48 px per point, before custom pictures and the theme.
+  - `CursorConfig.keepRecordedCursors` (default true) with an inspector toggle under "Always use pointer cursor": "Keep other cursors as recorded" and its description, both translated in `Localizable.xcstrings`.
+- **Windows to do:**
+  - Recorder: when `GetCursorInfo`'s handle matches no `SystemCursors` entry (and the cursor is showing), take its picture: `GetIconInfo` for the hotspot and size, `DrawIconEx` into a 32-bit DIB (transparent) at the cursor's size, plus 4x for the saved PNG when the cursor is scalable. Cache by handle so the 120 Hz sampler only draws on a new handle. Monochrome cursors (no `hbmColor`, AND/XOR mask) have no colors to keep: draw the mask black with a white outline. Animated (`.ani`) cursors give one frame. Same file names, JSON and 32 limit; `pointWidth`/`pointHeight` in DIPs (pixels / DPI scale).
+  - Renderer: `OverlayRasterizer` loads the PNG for `image:<id>` into the same 256 px layer at 256 / 48 px per point, hotspot at the same fraction, ahead of custom pictures; only when `KeepRecordedCursors && !AlwaysUsePointer`, else the arrow. Not a theme hand (no fold).
+  - `CursorConfig.KeepRecordedCursors` (JSON `keepRecordedCursors`, default true) and the inspector toggle, disabled while "Always use pointer cursor" is on.
+- **Built on macOS:** `NativeScreen` scheme builds. A probe of the recognition code: all 44 system cursors read as their kind; an arrow with other colors reads as the arrow by alpha; a 2x arrow reads as the arrow by shape; an app's own cursor goes to a picture. The editor draws two test pictures (`image:` kinds in a copy of the sample project) at the right place and size.
+- **How to verify:** record in a browser over a CSS `cursor: cell` / `grab` / `help` element: `cursor-images.json` lists each once and the editor shows them; turning the option off shows the arrow there.
+- **Risks / unsure:** Windows hands out some app cursors as new handles each time (`CreateCursor` per hover); the cache by handle then draws again, but the pixel hash still dedupes the files.
+
+## 2026-12-05, ADR-115: More cursor kinds (macOS done, Windows to do)
+
+### Writer
+- **Scope:** 15 more cursor kinds, recognized when recording and drawn in every theme. Names in `spec/02` §3.1, decisions in `spec/06` ADR-115.
+  - `tools/generate_cursor_assets.py`: new sprite kinds `openhand`, `resizeew`, `resizens`, `resizenwse`, `resizenesw`, `move`, `notallowed`, `wait`, `progress`, `help`, `copy`, `link`, `contextmenu`, `zoomin`, `zoomout` for every theme and variant (334 files, the old ones unchanged byte for byte). Pixel has no badge kinds; Outline has no `openhand`. The SVGs use only paths, `fill-rule="evenodd"` (the not-allowed ring) and the usual shadow.
+  - `CursorSpriteProvider.swift`: `mapTelemetryCursorKind` maps the new recorded kinds; `openHand` is no longer drawn as the fist. A theme without the kind falls back: `openhand` to `closedhand`, the rest to the pointer (`fallbackSpriteKind`).
+  - `TelemetryRecorder.swift`: matches by a hash of the cursor's smallest bitmap, built once from the `NSCursor` statics, then by the old hotspot and aspect.
+- **Windows to do:**
+  - `TelemetryRecorder.cs` `SystemCursors`: 32646 is `IDC_SIZEALL`, so write `move`, not `openHand` (Windows has no system open hand). Add 32644 `IDC_SIZEWE` → `resizeLeftRight`, 32645 `IDC_SIZENS` → `resizeUpDown`, 32642 `IDC_SIZENWSE` → `resizeNWSE`, 32643 `IDC_SIZENESW` → `resizeNESW`, 32648 `IDC_NO` → `notAllowed`, 32514 `IDC_WAIT` → `wait`, 32650 `IDC_APPSTARTING` → `progress`, 32651 `IDC_HELP` → `help`.
+  - `OverlayRasterizer.MapKind`: same table as `mapTelemetryCursorKind` (recorded kind → sprite kind), `openHand` → `openhand`, the one-way `resizeN`/`S`/`E`/`W`/`NE`/`NW`/`SE`/`SW` → lowercased. Sprite lookup: when the theme has no file of that kind, `openhand` uses `closedhand`, a one-way resize the two-way one on its axis (`fallbackSpriteKind`), others the pointer. Windows has no one-way system resize cursors, so its recorder never writes them, but macOS projects have them.
+  - Classic and Classic Light zoom sprites changed (light lens, dark handle with a light halo): nothing to port, same SVG features.
+  - `CursorSpriteName.Parse` needs no change (kinds have no dash).
+  - `spec/05` line for ADR-115 says "Windows to do": tick it when done.
+- **Built on macOS:** `NativeScreen` scheme builds. A probe of the detection code over all 44 `NSCursor`s (arrow, hands, resize, frame resize, drag, context menu, zoom) gives the right kind for each, with no two kinds sharing pixels. Sprites checked on a contact sheet of every theme and kind.
+- **How to verify:** record on Windows while hovering a window edge (both directions and the corners), a disabled control (not allowed), a busy app (wait, progress), a help cursor and the title bar move cursor (Alt+Space, Move). In the editor each shows its own sprite in Classic Light; switch to Pixel and Outline (badge kinds become the arrow, the open hand the fist; Pixel `progress` has its own dot ring since ADR-117).
+- **Risks / unsure:** old Windows recordings wrote `IDC_SIZEALL` as `openHand`, so they now show an open hand there instead of a fist. Not migrated: they cannot be told apart from macOS recordings.
+
+## 2026-12-05, ADR-114: Classic cursor theme, new-project theme per platform (macOS done, Windows to do)
+
+### Writer
+- **Scope:** new theme `classic`: dark arrow, I-beam and cross, light pointing and closed hands. The SVGs are shared (`Cursors.bundle/sets/classic/`, already linked by `NativeScreen.Rendering.csproj`), so Windows only needs the id, the name and the default.
+  - `tools/generate_cursor_assets.py`: `classic` reuses the `classic-dark` arrow, I-beam and cross and the `classic-light` hands; the other sets regenerate byte for byte.
+  - `CursorSpriteProvider.swift`: `classic` first in `preferredOrder`, name "Classic". `defaultThemeId` (new projects, built-in presets) is now `classic`; a new `fallbackThemeId = "classic-dark"` is used for unknown ids and a config without `themeId` (`ProjectDocument.swift` decode).
+- **Windows to do:**
+  - `CursorSpriteName.cs`: add `"classic"` first in `PreferredThemeOrder`. Split the constant: `DefaultThemeId = "classic-light"` (new projects) and `FallbackThemeId = "classic-dark"` for `NormalizeThemeId`.
+  - `DocumentConfigs.cs:158`: keep the property initializer on `FallbackThemeId`, because System.Text.Json uses it for `{}` too (`VoiceoverAndCursorMigrationTests` expects `classic-dark` for `{}`, `arrow`, `nope`, null). Set `ThemeId = CursorSpriteName.DefaultThemeId` where a new project and the built-in presets are made instead. Line 151 (`arrow` migration) should use `FallbackThemeId`.
+  - `CursorThemeCards.DisplayName`: `"classic" => "Classic"`.
+  - Tooltips (`CursorThemePreset.tooltip` / `variantName` in `CursorSpriteProvider.swift`): a theme card shows its name; Classic and Classic Dark add a second line, "Dark arrow, light hand over links" / "Dark arrow, dark hand over links". A variant card shows its color name (Rounded: Dark, Light, Purple, Blue; Dart Color and Ring: Purple, Blue, Coral, Green; Dart, Outline, Pixel, Touch: Dark, Light). Use the app's own tooltip bubble, not the system one. English for now; the wording is under review and gets translated after.
+- **Built on macOS:** `NativeScreen` and `NativeScreen-AppStore` schemes (see below).
+- **How to verify:** new recording on Windows starts on Classic Light; the Cursor style strip shows Classic first; picking Classic shows a black arrow that turns into a white hand over a link and back. Open `samples/Mapleboard demo.nativescreen` (saved with `classic-dark`): unchanged. A project with `"themeId": "classic"` from macOS renders the same hands on both.
+- **Risks / unsure:** none known. Users' saved presets keep their own theme, so only fresh installs see the new preset default.
+
 ## 2026-12-05, ADR-113: Compositor layers fall back to RGBA (Windows only, GitHub issue 3)
 
 ### Verifier

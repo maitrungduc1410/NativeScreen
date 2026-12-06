@@ -385,7 +385,8 @@ public final class MetalFrameCompositor {
                 cursorState: cursorState,
                 cursorConfig: doc.cursor,
                 canvasScale: outputSize.height / 900.0 * drawScale,
-                packageURL: session.packageURL
+                packageURL: session.packageURL,
+                timelineMs: timelineMs
             )
         }
 
@@ -1097,7 +1098,8 @@ public final class MetalFrameCompositor {
         cursorState: SpringTrajectorySolver.CursorFrameState,
         cursorConfig: CursorConfig,
         canvasScale: CGFloat,
-        packageURL: URL
+        packageURL: URL,
+        timelineMs: Double
     ) -> CIImage {
         var result = image
         let cx = screenFrameRect.minX + CGFloat(cursorState.position01.x) * screenFrameRect.width
@@ -1133,14 +1135,27 @@ public final class MetalFrameCompositor {
         }
 
         // 2. High-DPI Vector Cursor Sprite (With Set + Variant + Always-Use-Pointer support!)
-        let custom = CursorSpriteProvider.customImage(for: cursorState.cursorType, config: cursorConfig)
+        // A cursor kept as a picture when recorded (ADR-116) is drawn as it was, unless the user turned that off.
+        // A picture of the system's busy cursor turns like `progress` (ADR-117).
+        let cursorType = CursorSpriteProvider.shared.drawnKind(cursorState.cursorType, packageURL: packageURL)
+        let recorded = cursorConfig.keepRecordedCursors && !cursorConfig.alwaysUsePointer
+            ? CursorSpriteProvider.shared.recordedCursorImage(kind: cursorType, packageURL: packageURL)
+            : nil
+        let custom = recorded ?? CursorSpriteProvider.customImage(for: cursorType, config: cursorConfig)
             .flatMap { CursorSpriteProvider.shared.customCursorImage($0, packageURL: packageURL) }
-        let (rawSprite, hotspot01) = custom ?? CursorSpriteProvider.shared.ciCursorImage(
+        let spinner = custom == nil ? CursorSpriteProvider.shared.spinner(
             themeId: cursorConfig.themeId,
             variantId: cursorConfig.variantId,
             alwaysUsePointer: cursorConfig.alwaysUsePointer,
-            cursorType: cursorState.cursorType
-        )
+            cursorType: cursorType
+        ) : nil
+        let (rawSprite, hotspot01) = spinner.map { (Self.turningSpinner($0, atTimelineMs: timelineMs), $0.hotspot01) }
+            ?? custom ?? CursorSpriteProvider.shared.ciCursorImage(
+                themeId: cursorConfig.themeId,
+                variantId: cursorConfig.variantId,
+                alwaysUsePointer: cursorConfig.alwaysUsePointer,
+                cursorType: cursorType
+            )
         let press = CGFloat(max(0.0, min(1.0, cursorState.pressAmount)))
         let targetSpriteHeight = 32.0 * canvasScale * CGFloat(cursorConfig.scale)
         // Pressing pushes the cursor in a little, around the hotspot.
@@ -1152,7 +1167,7 @@ public final class MetalFrameCompositor {
         if press > 0.001, custom == nil, CursorSpriteProvider.shared.isThemeHand(
             themeId: cursorConfig.themeId,
             alwaysUsePointer: cursorConfig.alwaysUsePointer,
-            cursorType: cursorState.cursorType
+            cursorType: cursorType
         ) {
             (sprite, hotspotY) = Self.foldingIndexFinger(of: rawSprite, hotspotY: hotspotY, amount: press)
         }
@@ -1174,6 +1189,40 @@ public final class MetalFrameCompositor {
 
         result = transformedCursor.composited(over: result)
         return result
+    }
+
+    /// A wait or progress cursor at a point in the video (`spec/06` ADR-117): the ring turned clockwise around its
+    /// center (Pixel: the step for that time), over the base, with the sprite shadow (`tools/generate_cursor_assets.py`
+    /// SHADOW_*) added after turning. The angle comes from the timeline time, so the export matches the preview and
+    /// scrubbing lands on the same frame.
+    static func turningSpinner(_ spinner: CursorSpriteProvider.Spinner, atTimelineMs timelineMs: Double) -> CIImage {
+        let box = spinner.ring.extent
+        let turns = max(0, timelineMs) / 1000.0 / CursorSpriteProvider.spinnerTurnSeconds
+        let ring: CIImage
+        if spinner.steps.isEmpty {
+            let angle = turns.truncatingRemainder(dividingBy: 1) * 2 * .pi
+            let center = CGPoint(x: box.minX + CGFloat(spinner.center01.x) * box.width,
+                                 y: box.minY + CGFloat(1 - spinner.center01.y) * box.height)
+            ring = spinner.ring.transformed(by: CGAffineTransform(translationX: center.x, y: center.y)
+                .rotated(by: -CGFloat(angle))
+                .translatedBy(x: -center.x, y: -center.y))
+                .cropped(to: box)
+        } else {
+            ring = spinner.steps[Int(turns * Double(spinner.steps.count)) % spinner.steps.count]
+        }
+        let unit = box.height / 100
+        let shadow = ring
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.5)
+            ])
+            .applyingGaussianBlur(sigma: 3.0 * unit)
+            .transformed(by: CGAffineTransform(translationX: 0, y: -2.4 * unit))
+            .cropped(to: box)
+        let base = spinner.base ?? CIImage(color: .clear).cropped(to: box)
+        return ring.composited(over: shadow.composited(over: base))
     }
 
     /// Folds the index finger of a theme hand: the part above the knuckles is squashed toward them, so the finger
