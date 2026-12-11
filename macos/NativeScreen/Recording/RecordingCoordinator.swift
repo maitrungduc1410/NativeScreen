@@ -1008,7 +1008,9 @@ public final class RecordingCoordinator {
             overlay.level = .floating
             overlay.ignoresMouseEvents = false
             overlay.acceptsMouseMovedEvents = true
-            overlay.sharingType = .none
+            // Nothing is being recorded while picking, so screenshots may show the picker. It is closed
+            // (`stopPickerOverlay`) before the recording's capture filter is built, so it never reaches a recording.
+            overlay.sharingType = .readOnly
             overlay.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             let hosting = NSHostingView(
                 rootView: WindowAndAreaPickerOverlayView(coordinator: self, screen: screen)
@@ -3765,25 +3767,24 @@ public struct WindowAndAreaPickerOverlayView: View {
                                 .strokeBorder(Color(red: 0.44, green: 0.30, blue: 1.0).opacity(0.95), lineWidth: 2.5)
                         )
 
-                    // Center Card (App Icon + App Name + Exact Size + Resize Menu + Start Recording)
-                    VStack(spacing: 10) {
+                    // App icon, name, size with a Resize menu, and the start button, floating over the window.
+                    VStack(spacing: 0) {
                         if let icon = win.appIcon {
-                            Image(nsImage: icon)
-                                .resizable()
-                                .interpolation(.high)
-                                .frame(width: 64, height: 64)
-                                .shadow(radius: 8)
+                            SwayingAppIcon(image: icon, size: 84)
+                                .padding(.bottom, 6)
                         }
 
                         Text(win.appName)
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.system(size: 27, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
+                            .shadow(color: CapturePickerStyle.textShadow, radius: 4, y: 1)
 
-                        HStack(spacing: 8) {
-                            Text("\(Int(win.bounds.width)) × \(Int(win.bounds.height))")
-                                .font(.system(size: 13, weight: .regular, design: .default).monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.85))
+                        HStack(spacing: 6) {
+                            Text(verbatim: "\(Int(win.bounds.width)) × \(Int(win.bounds.height))")
+                                .font(.system(size: 12, weight: .regular).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .shadow(color: CapturePickerStyle.textShadow, radius: 3, y: 1)
 
                             if WindowDiscoveryService.canResize(win) {
                                 Menu {
@@ -3798,41 +3799,24 @@ public struct WindowAndAreaPickerOverlayView: View {
                                     }
                                 } label: {
                                     Text("Resize")
-                                        .font(.system(size: 11.5, weight: .medium))
+                                        .font(.system(size: 12, weight: .regular))
                                 }
                                 .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
                                 .fixedSize()
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(.white.opacity(0.18), in: Capsule())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: CapturePickerStyle.pillCornerRadius, style: .continuous))
                             }
                         }
-
-                        Button {
-                            coordinator.requestStartRecording()
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "record.circle")
-                                Text("Start recording")
-                                    .fontWeight(.semibold)
-                            }
-                            .font(.system(size: 14))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(Color(red: 0.36, green: 0.22, blue: 0.98), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
                         .padding(.top, 4)
+
+                        CaptureStartButton(title: "Start recording") {
+                            coordinator.requestStartRecording()
+                        }
+                        .padding(.top, 16)
                     }
-                    .padding(22)
-                    .background(HUDLiquidGlassBackgroundView(cornerRadius: 18))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(.white.opacity(0.18), lineWidth: 1)
-                    )
+                    .padding(24)
                 }
                 .frame(width: localRect.width, height: localRect.height)
                 .position(x: localRect.midX, y: localRect.midY)
@@ -3856,22 +3840,10 @@ public struct WindowAndAreaPickerOverlayView: View {
                             .font(.system(size: 13, weight: .regular, design: .default).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.75))
 
-                        Button {
+                        CaptureStartButton(title: "Record This Display") {
                             coordinator.requestStartRecording()
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "record.circle")
-                                Text("Record This Display")
-                                    .fontWeight(.semibold)
-                            }
-                            .font(.system(size: 14))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(Color(red: 0.36, green: 0.22, blue: 0.98), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .padding(.top, 4)
                     }
                     .padding(24)
                     .background(HUDLiquidGlassBackgroundView(cornerRadius: 18))
@@ -3915,18 +3887,9 @@ public struct WindowAndAreaPickerOverlayView: View {
                             }
                         }
 
-                        Button {
+                        CaptureStartButton(title: "Start Area Recording") {
                             coordinator.requestStartRecording()
-                        } label: {
-                            Label("Start Area Recording", systemImage: "record.circle")
-                                .font(.system(size: 13, weight: .semibold))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                                .background(Color(red: 0.36, green: 0.22, blue: 0.98), in: Capsule())
-                                .foregroundStyle(.white)
-                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
                     .padding(16)
                     .background(Color(red: 0.12, green: 0.13, blue: 0.20).opacity(0.92), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

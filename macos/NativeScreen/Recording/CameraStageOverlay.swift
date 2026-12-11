@@ -42,24 +42,9 @@ struct CameraStageOverlayView: View {
                                 .padding(.vertical, 5)
                                 .background(.black.opacity(0.55), in: Capsule())
                         }
-                        Button {
+                        CaptureStartButton(title: "Start recording", isDisabled: coordinator.selectedCameraDeviceID == nil) {
                             coordinator.requestStartRecording()
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "record.circle")
-                                Text("Start recording")
-                                    .fontWeight(.semibold)
-                            }
-                            .font(.system(size: 14))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(Color(red: 0.36, green: 0.22, blue: 0.98), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .buttonStyle(.plain)
-                        .disabled(coordinator.selectedCameraDeviceID == nil)
                     }
                     .padding(.bottom, 18)
                 }

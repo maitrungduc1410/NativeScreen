@@ -27,6 +27,16 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-11, Capture picker restyle: bigger quiet start button, swaying app icon (macOS done, Windows to do)
+
+### Writer (macOS)
+- **Scope:** `Recording/CapturePickerStyle.swift` (new: `CaptureStartButton`, `CapturePickerPill`, `SwayingAppIcon`), the window/display/area pickers in `RecordingCoordinator.swift` (`WindowAndAreaPickerOverlayView`) and the camera stage (`CameraStageOverlay.swift`). Spec: `spec/04` §2.2 item 4.
+- **What changed:** the window picker drops the glass card; icon, name, size and button sit right on the purple highlight. Icon 84 pt, sways ±4° about its bottom edge on a 2.4 s sine (still with Reduce Motion), drawn from a bitmap at its pixel size. Name 27 pt bold, size 12 pt regular (plain digits, no thousands separator), Resize 12 pt regular in a 5 pt-radius pill (white 14%). Start button at least 162 × 40 pt, `#5E49ED`, 6 pt radius, 13 pt regular text with a 16 pt record glyph, small shadow. Only the app name is bold. White text (name, size, button label) has a navy shadow (`rgb(0,0,51)` at 55%); the Resize label has none. Display, area and camera "start" buttons use the same button.
+- **Built on macOS:** Debug build succeeds. Checked by rendering the new views next to the reference sizes; the live picker over another app was not driven.
+- **How to verify (Windows):** pick Window mode and hover a window: no card, large icon gently rocking, wide purple button with small text; Display, Area and Camera show the same button. With "Show animations" off in Windows settings the icon stays still.
+- **Risks / unsure:** on a very light window the white name relies only on the purple tint and the text shadow.
+- **Follow-up, screenshots while picking:** the picker overlays were hidden from capture (`sharingType = .none`), so a system screenshot taken while choosing a window did not show them. They are now `.readOnly`; they close before the countdown and before the capture filter is built, so recordings are unchanged. Windows: if the picker window uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`, set it to `WDA_NONE` while picking (keep the exclusion on the HUD and the other recording UI). Verify: Win+Shift+S while picking shows the highlight and the button; the recorded video still never shows it.
+
 ## 2026-12-06, ADR-118: Browser cursors known by shape, no cursor as a clear picture (Windows only)
 
 ### Verifier

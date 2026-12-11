@@ -39,11 +39,12 @@
   1. Query all on-screen windows in front-to-back Z-order via `CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)` paired with `SCShareableContent`.
   2. Track mouse cursor position at 60/120Hz and hit-test the topmost window under the cursor (excluding NativeScreen's own windows).
   3. Display a full-screen transparent overlay window (`backgroundColor = .clear`, `ignoresMouseEvents = false`) that draws a **smooth spring-animated highlight rectangle** (`cornerRadius: window.borderRadius`) snapped to `hoveredWindow.bounds`.
-  4. In the center of the highlighted window, render a floating card showing:
-     - **High-resolution App Icon** (`NSRunningApplication(processIdentifier: pid)?.icon`)
-     - **App Name & Window Title** (e.g., `Google Chrome`)
-     - **Dimensions Badge + `[Resize]` menu** (e.g., `761 × 1090 [Resize]`: uses `AXUIElementSetAttributeValue` to resize the target window to standard 16:9 / 9:16 / 4:3 presets before recording!).
-     - **`[Start Recording]` primary button**.
+  The overlay shows in screenshots while picking (it closes before the countdown, so it never reaches a recording).
+  4. In the center of the highlighted window, with no card behind them (the purple highlight is the backdrop, white text gets a soft navy shadow), show:
+     - **App icon**, 84 pt, drawn from the bitmap that matches its pixel size (`NSRunningApplication(processIdentifier: pid)?.icon` is 32 pt and looks soft when scaled). It rocks ±4° about its bottom edge every 2.4 s, and stays still with Reduce Motion.
+     - **App name**, 27 pt bold.
+     - **Dimensions + `[Resize]` pill** (e.g., `761 × 1090 [Resize]`, 12 pt regular, no thousands separator, pill white 14% with a 5 pt radius; the size has a text shadow, the pill text does not): uses `AXUIElementSetAttributeValue` to resize the target window to standard 16:9 / 9:16 / 4:3 presets before recording.
+     - **`[Start recording]` button**: at least 162 × 40 pt, `#5E49ED`, 6 pt radius, `record.circle` 16 pt and 13 pt regular text, both with a text shadow. Only the app name is bold. The display, area and camera pickers use the same button (`CaptureStartButton` in `Recording/CapturePickerStyle.swift`).
 
 ### 2.3. Main Editor Window (Multi-Document Support)
 Each `.nativescreen` project opens in its own Editor Window with 4 zones:
