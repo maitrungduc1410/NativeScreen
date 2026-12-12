@@ -57,6 +57,17 @@ internal sealed class TargetOverlay : IDisposable
     private static readonly Color4 AccentBorder = new(0.44f, 0.30f, 1, 0.95f);
     private static readonly Color4 CardFill = new(0.12f, 0.12f, 0.15f, 0.94f);
     private static readonly Color4 CardBorder = new(1, 1, 1, 0.18f);
+    private static readonly Color4 White = new(1, 1, 1, 1);
+    private static readonly Color4 StartFill = new(0x5E / 255f, 0x49 / 255f, 0xED / 255f, 1);
+
+    /// <summary>Dark navy shadow that keeps white text readable on light windows.</summary>
+    private static readonly Color4 TextShadow = new(0, 0, 0.2f, 0.55f);
+
+    private const float IconPoints = 84;
+
+    /// <summary>The record glyph at a 16 pt font is a ring about 15.5 pt across.</summary>
+    private const float RecordGlyphPoints = 15.5f;
+    private const uint SwayIntervalMs = 16;
 
     // The highlight moves to the next window on the spring the macOS picker uses (response 0.20 s, damping 0.86, mass 1).
     private static readonly float SpringStiffness = (float)Math.Pow(2 * Math.PI / 0.20, 2);
@@ -93,6 +104,9 @@ internal sealed class TargetOverlay : IDisposable
     private ID2D1Bitmap? icon;
     private string? iconPath;
     private bool disposed;
+    private readonly long openedAt = Stopwatch.GetTimestamp();
+    private readonly bool reduceMotion = A11y.ReduceMotion;
+    private uint timerInterval;
 
     static TargetOverlay()
     {
@@ -146,7 +160,9 @@ internal sealed class TargetOverlay : IDisposable
 
         surface = chosen;
         Instances[hwnd] = this;
-        CaptureTargets.SetExcludedFromCapture(hwnd, true);
+        // Nothing is being recorded while picking, so a screenshot may show the picker. It is closed before the countdown and
+        // before the capture starts, so it never reaches a recording (spec/06 ADR-36).
+        CaptureTargets.SetExcludedFromCapture(hwnd, false);
         write = DWrite.DWriteCreateFactory<IDWriteFactory>();
         target.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
 
@@ -206,10 +222,19 @@ internal sealed class TargetOverlay : IDisposable
                 return true;
             case WmTimer when wParam == (nint)AnimationTimer:
             {
-                StepAnimation();
+                var moving = animating;
+                if (moving)
+                {
+                    StepAnimation();
+                }
+
                 var started = Stopwatch.GetTimestamp();
                 Present();
-                frameMs.Add((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency);
+                if (moving)
+                {
+                    frameMs.Add((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency);
+                }
+
                 return true;
             }
             case WmLButtonDown:
@@ -276,7 +301,7 @@ internal sealed class TargetOverlay : IDisposable
             lastStep = Stopwatch.GetTimestamp();
             animationStart = lastStep;
             frameMs.Clear();
-            SetTimer(hwnd, AnimationTimer, AnimationIntervalMs, 0);
+            UpdateTimer();
         }
     }
 
@@ -285,8 +310,34 @@ internal sealed class TargetOverlay : IDisposable
         if (animating)
         {
             animating = false;
-            KillTimer(hwnd, AnimationTimer);
+            UpdateTimer();
             WriteStats();
+        }
+    }
+
+    /// <summary>
+    /// The app icon rocks while a window is picked, except with animations off in Windows and on the layered fallback, where a
+    /// full-screen frame costs 18 to 50 ms (spec/06 ADR-101).
+    /// </summary>
+    private bool Sways => mode == CaptureTargetMode.Window && hovered is not null && icon is not null && !reduceMotion && surface is CompositionSurface;
+
+    /// <summary>One timer: fast while the highlight moves, at 60 Hz while only the icon rocks, off otherwise.</summary>
+    private void UpdateTimer()
+    {
+        var wanted = animating ? AnimationIntervalMs : Sways ? SwayIntervalMs : 0;
+        if (wanted == timerInterval || disposed)
+        {
+            return;
+        }
+
+        timerInterval = wanted;
+        if (wanted == 0)
+        {
+            KillTimer(hwnd, AnimationTimer);
+        }
+        else
+        {
+            SetTimer(hwnd, AnimationTimer, wanted, 0);
         }
     }
 
@@ -413,6 +464,8 @@ internal sealed class TargetOverlay : IDisposable
         }
 
         surface.Show(hwnd, screen.X, screen.Y);
+        // A new window or icon may start or stop the rocking.
+        UpdateTimer();
     }
 
     private float S => (float)display.Scale;
@@ -432,40 +485,46 @@ internal sealed class TargetOverlay : IDisposable
         Fill(rect, radius, new Color4(0.36f, 0.22f, 0.98f, 0.24f));
         Stroke(rect, radius, AccentBorder, 2.5f * S);
 
+        // No card: the purple highlight is the backdrop, and white text gets a soft navy shadow (spec/04 §2.2).
         var loaded = IconFor(window);
-        using var title = Text(window.AppName, 20, FontWeight.Bold);
-        var sizeText = $"{window.Bounds.Width} × {window.Bounds.Height}";
-        using var sizeLayout = Text(sizeText, 13, FontWeight.Regular);
-        using var resizeLayout = Text(Loc.T("Resize"), 11.5f, FontWeight.Medium);
-        using var startLayout = Text(Loc.T("Start recording"), 14, FontWeight.SemiBold);
-        var padding = 22 * S;
-        var resizeWidth = resizeLayout.Metrics.Width + 20 * S;
-        var row = sizeLayout.Metrics.Width + 8 * S + resizeWidth;
-        var startWidth = startLayout.Metrics.Width + 36 * S + 22 * S;
-        var contentWidth = Math.Max(Math.Max(title.Metrics.Width, row), startWidth);
-        var iconSize = loaded is null ? 0 : 64 * S;
-        var height = padding * 2 + iconSize + (loaded is null ? 0 : 10 * S) + title.Metrics.Height + 10 * S + 26 * S + 14 * S + 40 * S;
-        var card = CenteredCard(rect, contentWidth + padding * 2, height);
-        DrawCard(card);
-        var y = card.Y + padding;
-        var middle = card.X + card.Width / 2;
+        using var title = Text(window.AppName, 27, FontWeight.Bold, Math.Max(1, rect.Width - 48 * S));
+        // Plain digits: no thousands separator.
+        using var sizeLayout = Text($"{window.Bounds.Width} × {window.Bounds.Height}", 12, FontWeight.Regular);
+        using var resizeLayout = Text(Loc.T("Resize"), 12, FontWeight.Regular);
+        using var startLayout = Text(Loc.T("Start recording"), 13, FontWeight.Regular);
+        var iconSize = IconPoints * S;
+        var resize = new SizeF(resizeLayout.Metrics.Width + 16 * S, resizeLayout.Metrics.Height + 6 * S);
+        var rowHeight = Math.Max(sizeLayout.Metrics.Height, resize.Height);
+        var row = sizeLayout.Metrics.Width + 6 * S + resize.Width;
+        var height = (loaded is null ? 0 : iconSize + 6 * S) + title.Metrics.Height + 4 * S + rowHeight + 16 * S + StartButtonHeight(startLayout);
+        var middle = rect.X + rect.Width / 2;
+        var y = rect.Y + (rect.Height - height) / 2;
         if (loaded is not null)
         {
-            target.DrawBitmap(loaded, new Rect(middle - iconSize / 2, y, iconSize, iconSize), 1, Vortice.Direct2D1.BitmapInterpolationMode.Linear, new Rect(0, 0, loaded.Size.Width, loaded.Size.Height));
-            y += iconSize + 10 * S;
+            // Rocks 4° each way about its bottom edge, once every 2.4 s, unless animations are off in Windows.
+            var angle = Sways ? Math.Sin(Stopwatch.GetElapsedTime(openedAt).TotalSeconds * 2 * Math.PI / 2.4) * 4 : 0;
+            var turn = Matrix3x2.CreateRotation((float)(angle * Math.PI / 180), new Vector2(middle, y + iconSize));
+            var iconRect = new Rect(middle - iconSize / 2, y, iconSize, iconSize);
+            Shadowed(6, 2, TextShadow, () =>
+            {
+                target.Transform = turn;
+                target.DrawBitmap(loaded, iconRect, 1, Vortice.Direct2D1.BitmapInterpolationMode.Linear, new Rect(0, 0, loaded.Size.Width, loaded.Size.Height));
+                target.Transform = Matrix3x2.Identity;
+            });
+            y += iconSize + 6 * S;
         }
 
-        DrawText(title, middle - title.Metrics.Width / 2, y, new Color4(1, 1, 1, 1));
-        y += title.Metrics.Height + 10 * S;
+        Shadowed(4, 1, TextShadow, () => DrawText(title, middle - title.Metrics.Width / 2, y, White));
+        y += title.Metrics.Height + 4 * S;
         var rowLeft = middle - row / 2;
-        DrawText(sizeLayout, rowLeft, y + (26 * S - sizeLayout.Metrics.Height) / 2, new Color4(1, 1, 1, 0.85f));
-        var resize = new RectangleF(rowLeft + sizeLayout.Metrics.Width + 8 * S, y, resizeWidth, 26 * S);
-        Fill(resize, 13 * S, new Color4(1, 1, 1, 0.18f));
-        DrawText(resizeLayout, resize.X + 10 * S, y + (26 * S - resizeLayout.Metrics.Height) / 2, new Color4(1, 1, 1, 1));
-        AddButton(resize, () => ShowResizeMenu(window));
-        y += 26 * S + 14 * S;
+        Shadowed(3, 1, TextShadow, () => DrawText(sizeLayout, rowLeft, y + (rowHeight - sizeLayout.Metrics.Height) / 2, White));
+        var pill = new RectangleF(rowLeft + sizeLayout.Metrics.Width + 6 * S, y + (rowHeight - resize.Height) / 2, resize.Width, resize.Height);
+        Fill(pill, 5 * S, new Color4(1, 1, 1, 0.14f));
+        DrawText(resizeLayout, pill.X + 8 * S, pill.Y + 3 * S, White);
+        AddButton(pill, () => ShowResizeMenu(window));
+        y += rowHeight + 16 * S;
         var targetWindow = window;
-        DrawStartButton(new RectangleF(middle - startWidth / 2, y, startWidth, 40 * S), startLayout, () =>
+        DrawStartButton(middle, y, startLayout, () =>
         {
             CaptureTargets.BringToFront(targetWindow.Handle);
             var fresh = CaptureTargets.WindowInfo(targetWindow.Handle) ?? targetWindow;
@@ -481,11 +540,11 @@ internal sealed class TargetOverlay : IDisposable
         Stroke(inset, 14 * S, new Color4(0.44f, 0.30f, 1, 1), 4 * S);
         using var title = Text(display.IsPrimary ? Loc.T("Primary display") : Loc.F("Display %lld", display.Id), 20, FontWeight.Bold);
         using var detail = Text(Loc.F("%lld × %lld • Press ESC to cancel", display.Bounds.Width, display.Bounds.Height), 13, FontWeight.Regular);
-        using var startLayout = Text(Loc.T("Record This Display"), 14, FontWeight.SemiBold);
+        using var startLayout = Text(Loc.T("Record This Display"), 13, FontWeight.Regular);
         var padding = 24 * S;
-        var startWidth = startLayout.Metrics.Width + 58 * S;
+        var startWidth = StartButtonWidth(startLayout);
         var contentWidth = Math.Max(Math.Max(title.Metrics.Width, detail.Metrics.Width), startWidth);
-        var height = padding * 2 + title.Metrics.Height + 12 * S + detail.Metrics.Height + 12 * S + 40 * S;
+        var height = padding * 2 + title.Metrics.Height + 12 * S + detail.Metrics.Height + 16 * S + StartButtonHeight(startLayout);
         var card = CenteredCard(inset, contentWidth + padding * 2, height);
         DrawCard(card);
         var middle = card.X + card.Width / 2;
@@ -493,9 +552,9 @@ internal sealed class TargetOverlay : IDisposable
         DrawText(title, middle - title.Metrics.Width / 2, y, new Color4(1, 1, 1, 1));
         y += title.Metrics.Height + 12 * S;
         DrawText(detail, middle - detail.Metrics.Width / 2, y, new Color4(1, 1, 1, 0.75f));
-        y += detail.Metrics.Height + 12 * S;
+        y += detail.Metrics.Height + 16 * S;
         var chosen = display;
-        DrawStartButton(new RectangleF(middle - startWidth / 2, y, startWidth, 40 * S), startLayout, () => Finish(new CaptureTarget(CaptureTargetMode.Display, chosen, null, chosen.Bounds)));
+        DrawStartButton(middle, y, startLayout, () => Finish(new CaptureTarget(CaptureTargetMode.Display, chosen, null, chosen.Bounds)));
     }
 
     private void DrawAreaMode()
@@ -511,14 +570,14 @@ internal sealed class TargetOverlay : IDisposable
         }
 
         using var sizeLayout = Text($"{area.Width} × {area.Height}", 13.5f, FontWeight.Medium);
-        using var startLayout = Text(Loc.T("Start Area Recording"), 13, FontWeight.SemiBold);
+        using var startLayout = Text(Loc.T("Start Area Recording"), 13, FontWeight.Regular);
         var padding = 16 * S;
         var presets = WindowSizes.Take(4).ToArray();
         var layouts = presets.Select(preset => Text($"{preset.Width}x{preset.Height}", 11.5f, FontWeight.Medium)).ToList();
         var row = layouts.Sum(layout => layout.Metrics.Width + 16 * S) + 8 * S * (layouts.Count - 1);
         var startWidth = startLayout.Metrics.Width + 32 * S;
         var contentWidth = Math.Max(Math.Max(sizeLayout.Metrics.Width, row), startWidth);
-        var height = padding * 2 + sizeLayout.Metrics.Height + 10 * S + 26 * S + 10 * S + 34 * S;
+        var height = padding * 2 + sizeLayout.Metrics.Height + 10 * S + 26 * S + 10 * S + StartButtonHeight(startLayout);
         var card = CenteredCard(rect, contentWidth + padding * 2, height);
         DrawCard(card);
         var middle = card.X + card.Width / 2;
@@ -549,7 +608,7 @@ internal sealed class TargetOverlay : IDisposable
         }
 
         top += 26 * S + 10 * S;
-        DrawStartButton(new RectangleF(middle - startWidth / 2, top, startWidth, 34 * S), startLayout, () =>
+        DrawStartButton(middle, top, startLayout, () =>
         {
             var chosen = CaptureTargets.DisplayOf(area);
             Finish(new CaptureTarget(CaptureTargetMode.Area, chosen, null, area));
@@ -605,7 +664,7 @@ internal sealed class TargetOverlay : IDisposable
         }
 
         var handles = new nint[1];
-        if (PrivateExtractIconsW(iconPath, 0, (int)(64 * S), (int)(64 * S), handles, null, 1, 0) < 1 || handles[0] == 0)
+        if (PrivateExtractIconsW(iconPath, 0, (int)(IconPoints * S), (int)(IconPoints * S), handles, null, 1, 0) < 1 || handles[0] == 0)
         {
             return null;
         }
@@ -638,24 +697,81 @@ internal sealed class TargetOverlay : IDisposable
         Stroke(card, 18 * S, CardBorder, 1 * S);
     }
 
-    private void DrawStartButton(RectangleF rect, IDWriteTextLayout label, Action click)
+    private float StartButtonHeight(IDWriteTextLayout label) => Math.Max(40 * S, label.Metrics.Height);
+
+    private float StartButtonWidth(IDWriteTextLayout label) => Math.Max(162 * S, RecordGlyphPoints * S + 9 * S + label.Metrics.Width + 52 * S);
+
+    /// <summary>
+    /// The start button every picker shares (`CaptureStartButton` on macOS): at least 162 × 40 pt, #5E49ED with a 6 pt radius and
+    /// a small shadow, a 16 pt record glyph and 13 pt regular text, both with the navy text shadow. Centered on <paramref name="middle"/>.
+    /// </summary>
+    private void DrawStartButton(float middle, float top, IDWriteTextLayout label, Action click)
     {
-        Fill(rect, 10 * S, Accent);
-        using var white = target.CreateSolidColorBrush(new Color4(1, 1, 1, 1));
-        var dotX = rect.X + (rect.Width - label.Metrics.Width - 22 * S) / 2 + 7 * S;
-        target.DrawEllipse(new Ellipse(new Vector2(dotX, rect.Y + rect.Height / 2), 7 * S, 7 * S), white, 1.5f * S);
-        target.FillEllipse(new Ellipse(new Vector2(dotX, rect.Y + rect.Height / 2), 3.5f * S, 3.5f * S), white);
-        DrawText(label, dotX + 15 * S, rect.Y + (rect.Height - label.Metrics.Height) / 2, new Color4(1, 1, 1, 1));
+        var glyph = RecordGlyphPoints * S;
+        var content = glyph + 9 * S + label.Metrics.Width;
+        var width = StartButtonWidth(label);
+        var rect = new RectangleF(middle - width / 2, top, width, StartButtonHeight(label));
+        Shadowed(3, 1, new Color4(0, 0, 0, 0.25f), () => Fill(rect, 6 * S, StartFill));
+        var left = rect.X + (rect.Width - content) / 2;
+        var center = new Vector2(left + glyph / 2, rect.Y + rect.Height / 2);
+        Shadowed(2, 1, TextShadow, () =>
+        {
+            using var white = target.CreateSolidColorBrush(White);
+            target.DrawEllipse(new Ellipse(center, glyph / 2 - 0.7f * S, glyph / 2 - 0.7f * S), white, 1.4f * S);
+            target.FillEllipse(new Ellipse(center, glyph * 0.23f, glyph * 0.23f), white);
+            DrawText(label, left + glyph + 9 * S, rect.Y + (rect.Height - label.Metrics.Height) / 2, White);
+        });
         AddButton(rect, click);
+    }
+
+    /// <summary>
+    /// Draws <paramref name="draw"/> over its own blurred copy in <paramref name="color"/>, like a SwiftUI shadow of that radius
+    /// and drop (in points). Without a Direct2D device context (the software fallback) it draws no shadow.
+    /// </summary>
+    private void Shadowed(float radius, float drop, Color4 color, Action draw)
+    {
+        if (target is ID2D1DeviceContext context)
+        {
+            using var commands = context.CreateCommandList();
+            using (var previous = context.Target)
+            {
+                context.Target = commands;
+                draw();
+                context.Target = previous;
+            }
+
+            commands.Close();
+            using var shadow = new Vortice.Direct2D1.Effects.Shadow(context)
+            {
+                BlurStandardDeviation = radius / 2 * S,
+                Color = new Vector4(color.R, color.G, color.B, color.A)
+            };
+            shadow.SetInput(0, commands, true);
+            using var output = shadow.Output;
+            context.Transform = Matrix3x2.CreateTranslation(0, drop * S);
+            context.DrawImage(output);
+            context.Transform = Matrix3x2.Identity;
+        }
+
+        draw();
     }
 
     private void AddButton(RectangleF local, Action click) =>
         buttons.Add((new RectangleF(local.X + screen.X, local.Y + screen.Y, local.Width, local.Height), click));
 
-    private IDWriteTextLayout Text(string text, float size, FontWeight weight)
+    /// <summary>One line of text; past <paramref name="maxWidth"/> it ends in an ellipsis.</summary>
+    private IDWriteTextLayout Text(string text, float size, FontWeight weight, float maxWidth = 4096)
     {
         using var format = write.CreateTextFormat("Segoe UI", weight, Vortice.DirectWrite.FontStyle.Normal, FontStretch.Normal, size * S);
-        return write.CreateTextLayout(text, format, 4096, 4096);
+        format.WordWrapping = WordWrapping.NoWrap;
+        var layout = write.CreateTextLayout(text, format, maxWidth, 4096);
+        if (maxWidth < 4096)
+        {
+            using var ellipsis = write.CreateEllipsisTrimmingSign(format);
+            layout.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, ellipsis);
+        }
+
+        return layout;
     }
 
     private void DrawText(IDWriteTextLayout layout, float x, float y, Color4 color)

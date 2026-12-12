@@ -29,7 +29,7 @@ internal sealed class CameraStageWindow : Window
     private const string MicOffGlyph = "\uEC54";
     private const string RecordGlyph = "\uE7C8";
     private static readonly Brush White = Ui.Rgb(1, 1, 1, 1);
-    private static readonly Brush Purple = Ui.Rgb(0.36, 0.22, 0.98, 1);
+    private static readonly Brush Purple = Ui.Rgb(0x5E / 255.0, 0x49 / 255.0, 0xED / 255.0, 1);
 
     private readonly Image image = new() { Stretch = Stretch.UniformToFill };
     private readonly WriteableBitmap bitmap = new(PixelsWide, PixelsHigh);
@@ -61,22 +61,26 @@ internal sealed class CameraStageWindow : Window
         footer.Children.Add(noMicrophone);
         SetHasMicrophone(hasMicrophone);
 
-        var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        label.Children.Add(Ui.Icon(RecordGlyph, 15, White));
-        label.Children.Add(new TextBlock { Text = Loc.T("Start recording"), FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = White });
+        // The start button every picker shares (spec/04 §2.2): at least 162 × 40, #5E49ED, 6 radius, 13 pt regular text.
+        var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+        label.Children.Add(Ui.Icon(RecordGlyph, 16, White));
+        label.Children.Add(new TextBlock { Text = Loc.T("Start recording"), FontSize = 13, Foreground = White, VerticalAlignment = VerticalAlignment.Center });
         var record = new Button
         {
             Content = label,
             Background = Purple,
             Foreground = White,
             BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(18, 10, 18, 10),
-            HorizontalAlignment = HorizontalAlignment.Center
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(26, 0, 26, 0),
+            MinWidth = 162,
+            MinHeight = 40,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center
         };
         // Keep it purple under the pointer and when pressed instead of the theme's grey.
-        record.Resources["ButtonBackgroundPointerOver"] = Ui.Rgb(0.42, 0.29, 1, 1);
-        record.Resources["ButtonBackgroundPressed"] = Ui.Rgb(0.31, 0.18, 0.86, 1);
+        record.Resources["ButtonBackgroundPointerOver"] = Ui.Rgb(0.42, 0.33, 0.96, 1);
+        record.Resources["ButtonBackgroundPressed"] = Ui.Rgb(0.31, 0.24, 0.84, 1);
         record.Resources["ButtonForegroundPointerOver"] = White;
         record.Resources["ButtonForegroundPressed"] = White;
         record.Click += (_, _) => start();

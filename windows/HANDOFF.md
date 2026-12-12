@@ -27,7 +27,7 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
-## 2026-12-11, Capture picker restyle: bigger quiet start button, swaying app icon (macOS done, Windows to do)
+## 2026-12-11, Capture picker restyle: bigger quiet start button, swaying app icon (macOS done, Windows done)
 
 ### Writer (macOS)
 - **Scope:** `Recording/CapturePickerStyle.swift` (new: `CaptureStartButton`, `CapturePickerPill`, `SwayingAppIcon`), the window/display/area pickers in `RecordingCoordinator.swift` (`WindowAndAreaPickerOverlayView`) and the camera stage (`CameraStageOverlay.swift`). Spec: `spec/04` §2.2 item 4.
@@ -36,6 +36,15 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **How to verify (Windows):** pick Window mode and hover a window: no card, large icon gently rocking, wide purple button with small text; Display, Area and Camera show the same button. With "Show animations" off in Windows settings the icon stays still.
 - **Risks / unsure:** on a very light window the white name relies only on the purple tint and the text shadow.
 - **Follow-up, screenshots while picking:** the picker overlays were hidden from capture (`sharingType = .none`), so a system screenshot taken while choosing a window did not show them. They are now `.readOnly`; they close before the countdown and before the capture filter is built, so recordings are unchanged. Windows: if the picker window uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`, set it to `WDA_NONE` while picking (keep the exclusion on the HUD and the other recording UI). Verify: Win+Shift+S while picking shows the highlight and the button; the recorded video still never shows it.
+
+### Verifier (Windows)
+- **Result:** PASS on screen for Window, Display and Area; the Camera stage button was built but not opened.
+- **Changes made:**
+  - `TargetOverlay` (Direct2D): window mode has no card; 84 pt icon extracted at its pixel size, rocking ±4° about its bottom edge on a 2.4 s sine; name 27 pt bold (ellipsis past the window width minus 48 pt), size 12 pt regular with plain digits, Resize 12 pt in a 5 pt-radius white 14% pill. Shared `DrawStartButton`: at least 162 × 40 pt, #5E49ED, 6 pt radius, 15.5 pt record ring and 13 pt regular text, used by Window, Display and Area (Display gets 4 pt more space above it, as on macOS). Shadows are the Direct2D `Shadow` effect over a command list of what is drawn (navy `rgb(0,0,51)` 55% on text and icon, black 25% under the button, sigma = SwiftUI radius / 2); the software fallback draws none.
+  - Rocking: one timer, 8 ms while the highlight moves and 16 ms while only the icon rocks, off otherwise. It stays still with Windows' "Animation effects" off and on the layered fallback surface, where a full-screen frame costs 18 to 50 ms (`spec/06` ADR-101).
+  - The overlay is no longer `WDA_EXCLUDEFROMCAPTURE`. It is a tool window, so it never lists itself as a target, and it is destroyed before the countdown starts.
+  - `CameraStageWindow`: the same button in XAML (MinWidth 162, MinHeight 40, radius 6, padding 26, 16 pt glyph, 13 pt regular). No text shadow: XAML text has none.
+- **Checked:** a screenshot taken while picking shows the picker (the shots of this check were taken that way). Two frames 0.6 s apart show the icon at different tilts. Build: 0 warnings.
 
 ## 2026-12-06, ADR-118: Browser cursors known by shape, no cursor as a clear picture (Windows only)
 
