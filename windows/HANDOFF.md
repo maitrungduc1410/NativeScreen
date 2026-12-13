@@ -27,7 +27,7 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
-## 2026-12-13, Export to file starts before the save panel closes (macOS done, Windows to do)
+## 2026-12-13, Export to file starts before the save panel closes (macOS done, Windows done)
 
 ### Writer (macOS)
 - **Scope:** `Engine/ExportArtifacts.swift` (new), `runHardwareExport` in `Views/ProjectEditorWindowView.swift` (split into clipboard and file paths, `chooseExportDestination`), leftover cleanup in `NativeScreenApp.swift`. Spec: `spec/06` ADR-119.
@@ -38,6 +38,18 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **Risks / unsure:** if the user leaves the panel open past the end of the encode, the file sits in the scratch folder until they choose; that is expected. A failed encode is shown only after a path is picked.
 
 ### Verifier (Windows)
+- **Result:** PASS for the dialog, cancel, save and leftover paths in the sandbox. The "Saving to" line was not seen on screen: this machine has one drive, so the move is an instant rename.
+- **Changes made:**
+  - `ExportArtifacts` (new, `NativeScreen.Export`): `%TEMP%\NativeScreen Export Artifacts\<GUID>\export.<ext>`, `CompanionPath`, `MoveToAsync` (`File.Move(overwrite: true)` on a worker thread), `Discard`, `RemoveLeftovers`.
+  - `EditorWindow.Dialogs.cs`: export to file is now `RunFileExport`. It starts the encode, then shows `FileSavePicker`. Cancel stops and awaits the encode, deletes the folder and shows the export settings again. Picking a path awaits the encode, shows "Saving to <name>..." with Stop export dimmed (and Esc ignored), then moves the files. The two-pass `Both` encode is shared with clipboard and MCP exports (`Encode`).
+  - `CopySettings` now copies the ProRes and GIF fields too. Every export uses a copy taken when Export is clicked.
+  - `App.OnLaunched`: leftovers are deleted only by the instance that holds the single-instance mutex.
+- **Checked:**
+  - 4K export: the progress card ran behind the dialog (4% at 4 s, 100% at 1:21 with the dialog still open). The UI stayed responsive. `FileSavePicker` runs in `pickerhost.exe`, so it does not block the app's UI thread.
+  - Cancel: the settings came back, and the run folder was gone.
+  - 720p save to a folder: the toast said "Exported Mapleboard demo.mp4", the file (28.7 MB) was there, and the run folder was gone.
+  - A fake leftover folder was deleted at launch.
+  - `ExportArtifactsTests`: 4 passed (move with companion and replace, primary only, leftovers, missing root). Build: 0 warnings.
 
 ## 2026-12-11, Capture picker restyle: bigger quiet start button, swaying app icon (macOS done, Windows done)
 

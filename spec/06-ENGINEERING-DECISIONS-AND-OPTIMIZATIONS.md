@@ -2104,3 +2104,9 @@ save panel at the same time, so a short export is often done by the time the use
   any export can start.
 - **Not changed.** Export to clipboard writes straight to `Clipboard Exports`. Exports started by MCP tools write to the
   path they were given.
+- **Windows.** The scratch folder is `%TEMP%\NativeScreen Export Artifacts\<GUID>\` (`ExportArtifacts` in
+  `NativeScreen.Export`). `FileSavePicker` runs in a separate picker process, so the encode and its progress keep going
+  on the UI thread while it is open. The move is `File.Move(overwrite: true)` on a worker thread, which renames on the
+  same drive and copies across drives. Leftovers are deleted at launch only by the instance that owns the app (the
+  single-instance mutex), so a second instance can never delete a running export. Cancelling the dialog brings the
+  export settings back.

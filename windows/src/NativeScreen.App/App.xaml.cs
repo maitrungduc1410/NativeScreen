@@ -62,9 +62,17 @@ public partial class App : Application
         // Explorer passes a package's folder, or the project.json inside it.
         var argument = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault();
         var folder = argument is null ? null : File.Exists(argument) ? Path.GetDirectoryName(argument) : argument;
-        if (!SingleInstance.TryClaim() && SingleInstance.Forward(folder))
+        var owner = SingleInstance.TryClaim();
+        if (!owner && SingleInstance.Forward(folder))
         {
             Environment.Exit(0);
+        }
+
+        // Scratch folders of exports to file that a crash left behind, before any export can start. A second instance
+        // that could not hand over its folder must not delete the running one's (spec/06 ADR-119).
+        if (owner)
+        {
+            NativeScreen.Export.ExportArtifacts.RemoveLeftovers();
         }
 
         // NS_LANGUAGE overrides the setting for one run, for checking a layout in another language.

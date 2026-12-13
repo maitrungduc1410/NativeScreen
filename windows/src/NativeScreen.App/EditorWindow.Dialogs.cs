@@ -19,6 +19,9 @@ public sealed partial class EditorWindow
     private bool exportToClipboard;
     private bool exportAdvancedOpen;
     private bool stillBusy;
+    private bool exportSaving;
+    private TextBlock? exportStatusLine;
+    private Button? exportStopButton;
 
     private void ExportBackdropTapped(object sender, TappedRoutedEventArgs e)
     {
@@ -335,13 +338,107 @@ public sealed partial class EditorWindow
             return;
         }
 
+        await RunFileExport(gif, extension);
+    }
+
+    /// <summary>
+    /// Export to file starts encoding into a scratch folder right away and asks where to save at the same time, so a
+    /// short export is often done by the time the user picks a folder. Cancelling the dialog stops the encode and
+    /// deletes what it wrote; picking a path moves the files there once the encode finishes (spec/06 ADR-119).
+    /// </summary>
+    private async Task RunFileExport(bool gif, string extension)
+    {
+        if (session.IsExportRunning)
+        {
+            return;
+        }
+
+        ExportArtifacts artifacts;
+        try
+        {
+            artifacts = new ExportArtifacts(extension);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            ShowToast(Loc.F("Export failed: %@", exception.Message));
+            return;
+        }
+
+        var cancel = new CancellationTokenSource();
+        var showShare = BeginExportOverlay(cancel);
+        var settings = CopySettings(exportSettings.Mp4Codec);
+        CrashLog.Note($"export started ({settings.Format}, {settings.ResolutionHeight}p, {settings.Fps} fps, file)");
+        var encoding = Encode(new ProjectExporter(CurrentExportSource()), settings, artifacts.PrimaryPath, showShare, cancel.Token);
+        var dialogCancelled = false;
+        try
+        {
+            if (await PickExportDestination(gif, extension) is not { } destination)
+            {
+                CrashLog.Note("export: save dialog cancelled, discarding the export");
+                dialogCancelled = true;
+                cancel.Cancel();
+                await encoding.ContinueWith(_ => { }, TaskScheduler.Default);
+                return;
+            }
+
+            await encoding;
+            cancel.Token.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(destination);
+            ShowExportSaving(name);
+            await artifacts.MoveToAsync(destination);
+            CrashLog.Note("export finished");
+            ShowToast(Loc.F("Exported %@", name));
+            _ = ReviewPrompt.NoteSuccessfulExport(this, () => !closed && !session.IsExportRunning);
+        }
+        catch (OperationCanceledException)
+        {
+            CrashLog.Note("export stopped");
+            ShowToast("Export stopped");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SharpGen.Runtime.SharpGenException)
+        {
+            CrashLog.Note($"export failed: {exception.GetType().Name} 0x{exception.HResult:X8}");
+            CrashLog.Write(exception, "export", ending: false);
+            ShowToast(Loc.F("Export failed: %@", exception.Message));
+        }
+        finally
+        {
+            EndExportOverlay();
+            artifacts.Discard();
+            cancel.Dispose();
+            if (dialogCancelled && !closed)
+            {
+                // The export settings come back, as before the export started.
+                ShowExportOverlay();
+            }
+        }
+    }
+
+    /// <summary>Asks where to save while the encode runs behind the dialog. Null when the user cancels.</summary>
+    private async Task<string?> PickExportDestination(bool gif, string extension)
+    {
         var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = session.Document.Name };
         picker.FileTypeChoices.Add(gif ? "GIF" : "MP4", new List<string> { extension });
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var file = await picker.PickSaveFileAsync();
-        if (file is not null)
+        return (await picker.PickSaveFileAsync())?.Path;
+    }
+
+    /// <summary>Both codecs write &lt;name&gt;.mp4 and &lt;name&gt;-hevc.mp4 one after the other; progress covers the pair.</summary>
+    private static async Task Encode(ProjectExporter exporter, ExportSettings settings, string filePath, Action<double> showShare, CancellationToken token)
+    {
+        var both = settings.Format == ExportFormat.Mp4 && settings.Mp4Codec == Mp4CodecOption.Both;
+        var passes = both ? 2 : 1;
+        var pass = 0;
+        var progress = new Progress<ExportProgress>(update => showShare((pass + update.Encoded / (double)Math.Max(1, update.Total)) / passes));
+        if (both)
         {
-            await RunExport(file.Path, file.Name);
+            await exporter.RunAsync(filePath, CopySettings(settings, Mp4CodecOption.H264), progress, token);
+            pass = 1;
+            await exporter.RunAsync(ExportArtifacts.CompanionPath(filePath), CopySettings(settings, Mp4CodecOption.H265), progress, token);
+        }
+        else
+        {
+            await exporter.RunAsync(filePath, settings, progress, token);
         }
     }
 
@@ -354,28 +451,10 @@ public sealed partial class EditorWindow
 
         var cancel = new CancellationTokenSource();
         var showShare = BeginExportOverlay(cancel);
-
-        // Both codecs write <name>.mp4 and <name>-hevc.mp4 one after the other; progress covers the pair.
-        var both = exportSettings.Format == ExportFormat.Mp4 && exportSettings.Mp4Codec == Mp4CodecOption.Both;
-        var passes = both ? 2 : 1;
-        var pass = 0;
-        var progress = new Progress<ExportProgress>(update => showShare((pass + update.Encoded / (double)Math.Max(1, update.Total)) / passes));
-        var exporter = new ProjectExporter(CurrentExportSource());
         CrashLog.Note($"export started ({exportSettings.Format}, {exportSettings.ResolutionHeight}p, {exportSettings.Fps} fps)");
         try
         {
-            if (both)
-            {
-                await exporter.RunAsync(filePath, CopySettings(Mp4CodecOption.H264), progress, cancel.Token);
-                pass = 1;
-                var hevc = Path.Combine(Path.GetDirectoryName(filePath) ?? "", Path.GetFileNameWithoutExtension(filePath) + "-hevc.mp4");
-                await exporter.RunAsync(hevc, CopySettings(Mp4CodecOption.H265), progress, cancel.Token);
-            }
-            else
-            {
-                await exporter.RunAsync(filePath, exportSettings, progress, cancel.Token);
-            }
-
+            await Encode(new ProjectExporter(CurrentExportSource()), CopySettings(exportSettings.Mp4Codec), filePath, showShare, cancel.Token);
             CrashLog.Note("export finished");
             if (toClipboard)
             {
@@ -432,32 +511,66 @@ public sealed partial class EditorWindow
         ExportBody.Children.Add(title);
         ExportBody.Children.Add(bar);
         ExportBody.Children.Add(time);
+        exportStatusLine = time;
+        exportStopButton = stop;
         ExportBody.Children.Add(stop);
         ExportOverlay.Visibility = Visibility.Visible;
         return share =>
         {
             bar.Value = share;
             title.Text = Loc.F("Exporting video • %@", share.ToString("P0", CultureInfo.CurrentCulture));
+            if (exportSaving)
+            {
+                return;
+            }
+
             var elapsed = DateTime.UtcNow - started;
             var left = share > 0 ? elapsed * (1 / share - 1) : TimeSpan.Zero;
             time.Text = Loc.F("%@ • %@ left", $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}", $"{(int)left.TotalMinutes:00}:{left.Seconds:00}");
         };
     }
 
+    /// <summary>The encode is done and the file moves to the picked path (a copy when it is on another drive). Stopping now
+    /// would leave half a file there, so Stop export and Esc do nothing until it is in place (spec/06 ADR-119).</summary>
+    private void ShowExportSaving(string fileName)
+    {
+        exportSaving = true;
+        if (exportStatusLine is { } line)
+        {
+            line.Text = Loc.F("Saving to %@...", fileName);
+            line.MaxWidth = 560;
+            line.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
+
+        if (exportStopButton is { } stop)
+        {
+            stop.IsEnabled = false;
+            stop.Opacity = 0.4;
+        }
+    }
+
     private void EndExportOverlay()
     {
         exportCancel = null;
+        exportSaving = false;
+        exportStatusLine = null;
+        exportStopButton = null;
         session.EndExport();
         ExportOverlay.Visibility = Visibility.Collapsed;
     }
 
-    private ExportSettings CopySettings(Mp4CodecOption codec) => new()
+    private ExportSettings CopySettings(Mp4CodecOption codec) => CopySettings(exportSettings, codec);
+
+    private static ExportSettings CopySettings(ExportSettings settings, Mp4CodecOption codec) => new()
     {
-        Format = exportSettings.Format,
-        Fps = exportSettings.Fps,
-        ResolutionHeight = exportSettings.ResolutionHeight,
-        Compression = exportSettings.Compression,
-        Mp4Codec = codec
+        Format = settings.Format,
+        Fps = settings.Fps,
+        ResolutionHeight = settings.ResolutionHeight,
+        Compression = settings.Compression,
+        Mp4Codec = codec,
+        ProResProfile = settings.ProResProfile,
+        GifHighQuality = settings.GifHighQuality,
+        GifDisableLoop = settings.GifDisableLoop
     };
 
     /// <summary>The After Recording action: the editor is open, then the export runs with the current settings.</summary>

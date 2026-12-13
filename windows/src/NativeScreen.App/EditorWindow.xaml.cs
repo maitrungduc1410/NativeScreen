@@ -1328,7 +1328,7 @@ public sealed partial class EditorWindow : Window
         // The project is frozen while it exports, and the keys must not reach what is behind the card (spec/06 ADR-65).
         if (session.IsExportRunning)
         {
-            if (e.Key == VirtualKey.Escape)
+            if (e.Key == VirtualKey.Escape && !exportSaving)
             {
                 exportCancel?.Cancel();
             }
