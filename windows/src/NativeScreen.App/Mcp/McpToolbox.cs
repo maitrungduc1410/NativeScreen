@@ -248,7 +248,7 @@ internal sealed class McpToolbox
         var editor = Editor(args);
         var path = editor.McpSource.PackagePath;
         editor.McpSave();
-        editor.Close();
+        editor.CloseNow();
         return new JsonObject { ["closed"] = path };
     }
 

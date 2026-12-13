@@ -69,7 +69,7 @@ public sealed partial class EditorWindow
         saveTimer.Stop();
         AppSettings.Shared.RecentProjects.RemoveAll(item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));
         AppSettings.Shared.Save();
-        Close();
+        CloseNow();
         if (!await RecycleBin.SendAsync(path))
         {
             throw new McpToolException($"Could not move {path} to the Recycle Bin. Still in use: {string.Join(", ", RecycleBin.FilesInUse(path))}.");

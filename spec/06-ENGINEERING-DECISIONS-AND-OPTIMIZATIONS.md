@@ -2135,6 +2135,20 @@ save panel at the same time, so a short export is often done by the time the use
   the encode is cancelled and awaited before the overlay closes, so it never keeps writing with nothing on screen.
   Cancelling the dialog brings the export settings back only when the export was started from them, not from the
   After Recording action.
+- **Windows close and save.** `AppWindow.Closing` (the title bar's button, Alt+F4), File > Close and Ctrl+W go through
+  `RequestClose`. During an export, an agent's included, it asks "An export is still running. Stop it and close the
+  window?"; Stop export closes the window, which stops the export. The dialog is opened on the next dispatcher turn,
+  because `ContentDialog.ShowAsync` inside the Closing handler shows nothing. Then the project is saved, and a failed
+  save keeps the window open with the error toast. Delete, rename and an agent's `close_project` use `CloseNow`, which
+  asks nothing.
+- **Windows startup disk full.** The scratch folder is in `%TEMP%` on the system drive. If the MP4 encode fails with
+  `ERROR_DISK_FULL` or `ERROR_HANDLE_DISK_FULL` (at any depth of the exception), the picked path is known and is not on
+  the same drive root, the scratch folder is discarded and the export runs again straight to the picked path from 0%.
+  If that run stops or fails, the partial file is deleted, and the HEVC companion too only when this export writes one.
+  A GIF reports the error, as on macOS.
+- **Windows: no run ID needed.** The overlay stays up until a stopped run has ended, and Export is refused while one
+  runs, so a winding-down run can never touch a newer one. The Windows save dialog is another process, so the editor's
+  keys never reach it.
 
 ## 120. ADR-120: Windows Writes GIFs Itself, and Removes Its Scratch Files
 

@@ -9,9 +9,17 @@ public sealed class ExportArtifactsTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(root))
+        // Discard deletes run folders on a worker thread, which can still be busy in here: a folder can vanish mid-delete.
+        for (var attempt = 0; Directory.Exists(root); attempt++)
         {
-            Directory.Delete(root, recursive: true);
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch (Exception exception) when (exception is DirectoryNotFoundException or IOException && attempt < 20)
+            {
+                Thread.Sleep(50);
+            }
         }
     }
 
@@ -92,4 +100,36 @@ public sealed class ExportArtifactsTests : IDisposable
         ExportArtifacts.RemoveLeftovers(root);
         ExportArtifacts.RemoveLeftovers(Path.Combine(root, "missing"));
     }
+
+    [Fact]
+    public void EncodesAgainOnlyWhenTheScratchDriveIsFullAndThePickIsElsewhere()
+    {
+        using var artifacts = new ExportArtifacts(".mp4", root);
+        var full = new IOException("There is not enough space on the disk.", unchecked((int)0x80070070));
+        var wrapped = new InvalidOperationException("encode", new AggregateException(new IOException("full", unchecked((int)0x80070027))));
+        var otherDrive = (Path.GetPathRoot(artifacts.Directory)!.StartsWith("Z", StringComparison.OrdinalIgnoreCase) ? "Y" : "Z") + @":\Videos\Demo.mp4";
+        var sameDrive = Path.Combine(Path.GetPathRoot(artifacts.Directory)!, "Videos", "Demo.mp4");
+
+        Assert.True(artifacts.ShouldEncodeAgainAt(otherDrive, full));
+        Assert.True(artifacts.ShouldEncodeAgainAt(otherDrive, wrapped));
+        Assert.False(artifacts.ShouldEncodeAgainAt(sameDrive, full));
+        Assert.False(artifacts.ShouldEncodeAgainAt(otherDrive, new IOException("locked", unchecked((int)0x80070020))));
+    }
+
+    [Fact]
+    public void PartialDirectExportKeepsAnUnrelatedCompanion()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "picked")).FullName;
+        var destination = Path.Combine(folder, "Demo.mp4");
+        File.WriteAllText(destination, "half");
+        File.WriteAllText(ExportArtifacts.CompanionPath(destination), "the user's own file");
+
+        ExportArtifacts.DeletePartial(destination, withCompanion: false);
+
+        Assert.False(File.Exists(destination));
+        Assert.True(File.Exists(ExportArtifacts.CompanionPath(destination)));
+        ExportArtifacts.DeletePartial(destination, withCompanion: true);
+        Assert.False(File.Exists(ExportArtifacts.CompanionPath(destination)));
+    }
+
 }

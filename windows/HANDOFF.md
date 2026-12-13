@@ -27,7 +27,7 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
-## 2026-12-13, Export to file: save panel keys, sheet window, startup disk full, stale runs (macOS done, Windows to check)
+## 2026-12-13, Export to file: save panel keys, sheet window, startup disk full, stale runs (macOS done, Windows done)
 
 ### Writer (macOS)
 - **Scope:** fixes to ADR-119 in `Views/ProjectEditorWindowView.swift`, `Engine/ExportArtifacts.swift`, `Document/ProjectWorkspaceStore.swift`. Spec: `spec/06` ADR-119 (new bullets "Keys and the sheet" and "Startup disk full").
@@ -39,6 +39,19 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **Checked by hand (screen unlocked):** typing a name with Space, J, K, L in the save panel goes to the field, Esc cancels and brings the export settings back, Return saves (the encode had already finished behind the panel, so the save was instant). The close button during an export shows the new alert: Cancel keeps the export going, Stop export closes the window, leaves no file and no scratch folder, CPU back to 0%. Preview playback of a 1080p60 project: about 45% of one core in a Debug build, main thread about 11% busy drawing. A 40 s display recording: about 10% CPU, 257 MB while recording, 164 MB after closing both projects, no recording objects left in `heap`. `leaks` now also lists one 512 KB block: the crash logger's alternate signal stack, held only by the kernel, a false positive.
 - **Run ID:** each export run now has an ID; a stopped run that winds down after a new export started no longer hides the new overlay or overwrites its progress (clipboard exports too). Windows should guard its export state the same way.
 - **Risks / unsure:** the out-of-space check relies on the writer reporting a disk-full error (Cocoa `NSFileWriteOutOfSpaceError`, POSIX `ENOSPC` or `AVError.diskFull`, also as an underlying error). A GIF export reports its own error and does not retry.
+
+### Verifier (Windows)
+- **Result:** PASS for the close and save paths in the sandbox. The disk-full retry is covered by unit tests only: this machine has one drive.
+- **Changes made:**
+  - `EditorWindow.xaml.cs`: `RequestClose` (File > Close, Ctrl+W, and `AppWindow.Closing` for the title bar button and Alt+F4) asks "An export is still running. Stop it and close the window?" during any export, an agent's too, then saves; a failed save keeps the window open with the error toast. `CloseNow` is for delete, rename and the agents' `close_project`. The dialog opens on the next dispatcher turn: shown from inside the Closing handler, it never appeared.
+  - `ExportArtifacts`: `ShouldEncodeAgainAt`, `IsDiskFull` (`ERROR_DISK_FULL` / `ERROR_HANDLE_DISK_FULL` at any depth), `SameDrive`, `DeletePartial`. `RunFileExport` re-encodes an MP4 straight to the picked path when the scratch drive is full and the pick is on another drive, and deletes the partial file if that run stops or fails. GIF does not retry, as on macOS.
+- **Not needed on Windows:** the run ID (the overlay stays until a stopped run has ended, and Export is refused meanwhile) and the save panel keys (`FileSavePicker` is another process). Launch cleanup already uses per-run locks (ADR-119).
+- **Checked:**
+  - 4K MCP export, then `WM_CLOSE` (what the title bar button sends): the prompt appeared with Cancel as default. Cancel: the export went on (28%). Stop export: the window closed, the agent got "The export was stopped in the editor.", no file was left.
+  - File > Close with no export: closed at once.
+  - Read-only `project.json`, one edit, File > Close: the window stayed with "Could not save the project: Access to the path is denied."; made writable, File > Close saved the change and closed.
+  - `ExportArtifactsTests`: 7 pass (2 new). App build: 0 warnings, 0 errors.
+- **Risks / unsure:** whether Media Foundation reports a full disk as `ERROR_DISK_FULL` or as an MF error was not seen on real hardware. A different code means no retry: the export fails as before.
 
 ## 2026-12-13, Export to file starts before the save panel closes (macOS done, Windows done)
 

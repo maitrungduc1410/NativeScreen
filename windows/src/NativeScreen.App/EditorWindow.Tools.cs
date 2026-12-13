@@ -55,7 +55,7 @@ public sealed partial class EditorWindow
         saveTimer.Stop();
         AppSettings.Shared.RecentProjects.RemoveAll(item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));
         AppSettings.Shared.Save();
-        Close();
+        CloseNow();
         await Task.Run(() => Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin));
     }
 
@@ -119,7 +119,7 @@ public sealed partial class EditorWindow
         App.EditorOpened();
         try
         {
-            Close();
+            CloseNow();
             var moved = await Task.Run(() => MovePackage(current, target));
             var opened = moved ? target : current;
             if (moved)

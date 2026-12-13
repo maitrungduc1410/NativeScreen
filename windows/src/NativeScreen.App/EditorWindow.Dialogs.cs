@@ -380,11 +380,39 @@ public sealed partial class EditorWindow
                 return;
             }
 
-            await encoding;
-            cancel.Token.ThrowIfCancellationRequested();
+            var direct = false;
+            try
+            {
+                await encoding;
+            }
+            catch (Exception exception) when (!gif && artifacts.ShouldEncodeAgainAt(destination, exception) && !cancel.IsCancellationRequested)
+            {
+                // The system drive is full and the picked drive may have room: start again from 0%, straight there. A GIF
+                // reports the error, as on macOS.
+                CrashLog.Note("export: scratch drive full, exporting straight to the picked path");
+                _ = artifacts.Discard();
+                direct = true;
+                showShare(0);
+                try
+                {
+                    await Encode(new ProjectExporter(CurrentExportSource()), settings, destination, showShare, cancel.Token);
+                }
+                catch
+                {
+                    var withCompanion = settings.Format == ExportFormat.Mp4 && settings.Mp4Codec == Mp4CodecOption.Both;
+                    await Task.Run(() => ExportArtifacts.DeletePartial(destination, withCompanion));
+                    throw;
+                }
+            }
+
             var name = Path.GetFileName(destination);
-            ShowExportSaving(name);
-            await artifacts.MoveToAsync(destination);
+            if (!direct)
+            {
+                cancel.Token.ThrowIfCancellationRequested();
+                ShowExportSaving(name);
+                await artifacts.MoveToAsync(destination);
+            }
+
             CrashLog.Note("export finished");
             ShowToast(Loc.F("Exported %@", name));
             _ = ReviewPrompt.NoteSuccessfulExport(this, () => !closed && !session.IsExportRunning);

@@ -62,6 +62,58 @@ public sealed class ExportArtifacts : IDisposable
         }
     });
 
+    /// <summary>
+    /// The scratch folder is on the system drive, which can be full while the picked drive has room. Then the export runs
+    /// again straight to the picked path, unless that path is known to be on the same drive (spec/06 ADR-119).
+    /// </summary>
+    public bool ShouldEncodeAgainAt(string destination, Exception failure) =>
+        IsDiskFull(failure) && !SameDrive(Directory, destination);
+
+    public static bool IsDiskFull(Exception? exception)
+    {
+        for (; exception is not null; exception = exception.InnerException)
+        {
+            // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+            if (exception.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027))
+            {
+                return true;
+            }
+
+            if (exception is AggregateException aggregate && aggregate.InnerExceptions.Any(IsDiskFull))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>False when either root is unknown: then the other drive may have room.</summary>
+    public static bool SameDrive(string first, string second)
+    {
+        var a = Path.GetPathRoot(Path.GetFullPath(first));
+        var b = Path.GetPathRoot(Path.GetFullPath(second));
+        return !string.IsNullOrEmpty(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Deletes what an export straight to <paramref name="destination"/> wrote before it stopped or failed. The companion
+    /// only when this export writes one: a file of that name may be the user's own.
+    /// </summary>
+    public static void DeletePartial(string destination, bool withCompanion)
+    {
+        foreach (var path in withCompanion ? new[] { destination, CompanionPath(destination) } : [destination])
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
     /// <summary>Releases the folder and deletes it on a worker thread: it can hold gigabytes.</summary>
     public Task Discard()
     {

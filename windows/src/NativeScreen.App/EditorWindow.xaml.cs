@@ -195,6 +195,7 @@ public sealed partial class EditorWindow : Window
             DrawPreview();
         };
         Closed += WindowClosed;
+        AppWindow.Closing += WindowClosing;
         MemoryStats.Track(this, session, timeline, inspector, tools, overlay);
         App.EditorOpened();
     }
@@ -283,7 +284,7 @@ public sealed partial class EditorWindow : Window
         file.Items.Add(new MenuFlyoutSeparator());
         file.Items.Add(Menu("Settings", OpenSettings, "Ctrl+,"));
         file.Items.Add(new MenuFlyoutSeparator());
-        file.Items.Add(Menu("Close", Close, "Ctrl+W"));
+        file.Items.Add(Menu("Close", RequestClose, "Ctrl+W"));
         var edit = new MenuFlyoutSubItem { Text = Loc.T("Edit") };
         edit.Items.Add(Menu("Undo", session.Undo, "Ctrl+Z"));
         edit.Items.Add(Menu("Redo", session.Redo, "Ctrl+Shift+Z"));
@@ -1048,6 +1049,77 @@ public sealed partial class EditorWindow : Window
         }
     }
 
+    private bool closeAllowed;
+    private bool closePromptOpen;
+
+    /// <summary>For a close the app decides on (delete, rename, an agent): no questions, and the export stops on close.</summary>
+    internal void CloseNow()
+    {
+        closeAllowed = true;
+        Close();
+    }
+
+    /// <summary>The title bar's button and Alt+F4 go through <see cref="RequestClose"/> too.</summary>
+    private void WindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (!closeAllowed)
+        {
+            // A dialog cannot open while the close message is being handled.
+            args.Cancel = true;
+            DispatcherQueue.TryEnqueue(RequestClose);
+        }
+    }
+
+    /// <summary>
+    /// Closing during an export asks first: the export (an agent's too) stops with the window. A save that fails keeps the
+    /// window open with the error, so the edits are not lost (spec/06 ADR-119).
+    /// </summary>
+    private async void RequestClose()
+    {
+        if (closed || closePromptOpen)
+        {
+            return;
+        }
+
+        if (session.IsExportRunning)
+        {
+            closePromptOpen = true;
+            try
+            {
+                var answer = await new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot,
+                    RequestedTheme = AppTheme.Current,
+                    Title = Loc.T("An export is still running. Stop it and close the window?"),
+                    PrimaryButtonText = Loc.T("Stop export"),
+                    CloseButtonText = Loc.T("Cancel"),
+                    DefaultButton = ContentDialogButton.Close
+                }.ShowAsync();
+                if (answer != ContentDialogResult.Primary || closed)
+                {
+                    return;
+                }
+            }
+            catch (System.Runtime.InteropServices.COMException exception)
+            {
+                // Another dialog of this window is open; it has to be answered first.
+                CrashLog.Note($"close prompt not shown: 0x{exception.HResult:X8}");
+                return;
+            }
+            finally
+            {
+                closePromptOpen = false;
+            }
+        }
+
+        if (!SaveNow(waitForDisk: true))
+        {
+            return;
+        }
+
+        CloseNow();
+    }
+
     /// <summary>
     /// A Window is not part of XAML's reference tracking: a handler on it that reaches this window is a cycle the collector never
     /// breaks, and every closed editor stayed in memory with its project. So the window's own handlers are named and removed
@@ -1056,6 +1128,7 @@ public sealed partial class EditorWindow : Window
     private void WindowClosed(object sender, WindowEventArgs args)
     {
         Closed -= WindowClosed;
+        AppWindow.Closing -= WindowClosing;
         Activated -= WindowActivated;
         tools.FinishVoiceoverRecordingForClose();
         tools.CancelTranscript();
@@ -1469,8 +1542,8 @@ public sealed partial class EditorWindow : Window
                 ToggleCommandMenu();
                 return true;
             case VirtualKey.W:
-                // The same path as the title bar's button, which saves the project before the window goes away.
-                Close();
+                // The same path as the title bar's button: asks about a running export and saves first.
+                RequestClose();
                 return true;
             case VirtualKey.S:
                 SaveCommand();
