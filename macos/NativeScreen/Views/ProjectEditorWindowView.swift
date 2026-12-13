@@ -37,6 +37,9 @@ public struct ProjectEditorWindowView: View {
     @State private var exportLatestSample: (progress01: Double, atMs: Double)?
     @State private var activeExportDestinationLabel: String = ""
     @State private var activeExportTask: Task<Void, Never>?
+    /// Set while a finished export moves from the scratch folder to the picked path (a copy when it is on another
+    /// volume). The overlay says so, and the export can no longer be stopped.
+    @State private var savingExportFileName: String?
     @State private var exportError: String?
     @Environment(\.requestReview) private var requestReview
     @State private var keyEventMonitor: Any?
@@ -805,6 +808,7 @@ public struct ProjectEditorWindowView: View {
                 ExportingFullOverlayView(
                     projectName: session.document.name,
                     destinationPath: activeExportDestinationLabel,
+                    savingFileName: savingExportFileName,
                     progress: exportProgress,
                     startedAtMs: exportStartedAtMs,
                     measurementStart: exportMeasurementStart,
@@ -819,6 +823,7 @@ public struct ProjectEditorWindowView: View {
                 ExportingFullOverlayView(
                     projectName: session.document.name,
                     destinationPath: agentExport.destination,
+                    savingFileName: nil,
                     progress: agentExport.progress,
                     startedAtMs: agentExport.startedAtMs,
                     measurementStart: (progress01: 0.0, atMs: agentExport.startedAtMs),
@@ -1392,123 +1397,187 @@ public struct ProjectEditorWindowView: View {
     private func runHardwareExport() {
         session.isPlaying = false
         exportConfig.normalizeForConstraints()
+        let capturedConfig = exportConfig
 
-        let outURL: URL
-        let isClipboardExport = (exportConfig.target == .clipboard)
-
-        if isClipboardExport {
-            let ext = exportConfig.format.fileExtension
-            let cleanName = session.document.name.replacingOccurrences(of: "/", with: "-")
-            outURL = ProjectWorkspaceStore.clipboardExportsDirectory
-                .appendingPathComponent("\(cleanName)-\(Int(Date().timeIntervalSince1970)).\(ext)")
-            let clipboardFileName = "\(cleanName).\(ext)"
-            activeExportDestinationLabel = String(localized: "Clipboard (\(clipboardFileName))")
+        if capturedConfig.target == .clipboard {
+            runClipboardExport(config: capturedConfig)
         } else {
-            // Ensure NSSavePanel opens in expanded mode by default (showing the sidebar, file browser table, and "New Folder" button)
-            UserDefaults.standard.set(true, forKey: "NSNavPanelExpandedStateForSaveMode")
-
-            let savePanel = NSSavePanel()
-            savePanel.message = String(localized: "Where to save new recording export?")
-            savePanel.canCreateDirectories = true
-            savePanel.showsTagField = false
-            savePanel.isExtensionHidden = false
-            switch exportConfig.format {
-            case .mp4:
-                savePanel.allowedContentTypes = [.mpeg4Movie]
-            case .prores:
-                savePanel.allowedContentTypes = [.quickTimeMovie]
-            case .gif:
-                savePanel.allowedContentTypes = [.gif]
-            }
-            savePanel.nameFieldStringValue = "\(session.document.name).\(exportConfig.format.fileExtension)"
-
-            guard savePanel.runModal() == .OK, let chosenURL = savePanel.url else { return }
-
-            // When exporting MP4 with `Both` codec, a companion `<name>-hevc.mp4` file is also written.
-            // If `<name>-hevc.mp4` already exists on disk (and wasn't already covered by NSSavePanel's primary file check), confirm replacement!
-            if exportConfig.format == .mp4 && exportConfig.mp4Codec == .both {
-                let baseName = chosenURL.deletingPathExtension().lastPathComponent
-                let hevcURL = chosenURL.deletingLastPathComponent().appendingPathComponent("\(baseName)-hevc.mp4")
-                if !FileManager.default.fileExists(atPath: chosenURL.path) && FileManager.default.fileExists(atPath: hevcURL.path) {
-                    let alert = NSAlert()
-                    alert.alertStyle = .critical
-                    if let cautionIcon = NSImage(named: NSImage.cautionName) {
-                        alert.icon = cautionIcon
-                    }
-                    alert.messageText = String(localized: "“\(hevcURL.lastPathComponent)” already exists. Do you want to replace it?")
-                    let folderName = hevcURL.deletingLastPathComponent().lastPathComponent
-                    alert.informativeText = folderName == "Desktop"
-                        ? String(localized: "A file or folder with the same name already exists on the Desktop. Replacing it will overwrite its current contents.")
-                        : String(localized: "A file or folder with the same name already exists in the folder \(folderName). Replacing it will overwrite its current contents.")
-                    let replaceBtn = alert.addButton(withTitle: String(localized: "Replace"))
-                    replaceBtn.hasDestructiveAction = true
-                    alert.addButton(withTitle: String(localized: "Cancel"))
-                    guard alert.runModal() == .alertFirstButtonReturn else { return }
-                }
-            }
-
-            outURL = chosenURL
-            activeExportDestinationLabel = chosenURL.path
+            runFileExport(config: capturedConfig)
         }
+    }
 
-        let nowMs = ProcessInfo.processInfo.systemUptime * 1000.0
-        exportStartedAtMs = nowMs
+    /// Resets the progress state and shows the full-window progress overlay.
+    private func beginExportProgress(config: HardwareVideoExporter.ExportConfiguration) {
+        exportStartedAtMs = ProcessInfo.processInfo.systemUptime * 1000.0
         exportMeasurementStart = nil
         exportLatestSample = nil
         exportProgress = 0.0
         exportError = nil
         isExporting = true
         DockProgressIndicatingController.shared.setProgress(0.0)
+        CrashLog.note("export: start, \(config.format) \(config.resolutionHeight)p \(config.fps) fps, \(config.target)")
+    }
 
-        let capturedConfig = exportConfig
-        CrashLog.note("export: start, \(capturedConfig.format) \(capturedConfig.resolutionHeight)p \(capturedConfig.fps) fps, \(capturedConfig.target)")
+    private func endExportProgress() {
+        DockProgressIndicatingController.shared.setProgress(nil)
+        savingExportFileName = nil
+        isExporting = false
+        activeExportTask = nil
+    }
+
+    private func failExport(_ error: Error, config: HardwareVideoExporter.ExportConfiguration) {
+        endExportProgress()
+        exportError = error.localizedDescription
+        CrashLog.writeError("Export failed (\(config.format) \(config.resolutionHeight)p \(config.fps) fps).", error: error)
+    }
+
+    private func encode(_ config: HardwareVideoExporter.ExportConfiguration, to url: URL) async throws {
+        try await HardwareVideoExporter.exportProject(session: session, outputURL: url, config: config) { progress in
+            recordExportProgressSample(progress)
+            DockProgressIndicatingController.shared.setProgress(progress)
+        }
+    }
+
+    private func runClipboardExport(config: HardwareVideoExporter.ExportConfiguration) {
+        let ext = config.format.fileExtension
+        let cleanName = session.document.name.replacingOccurrences(of: "/", with: "-")
+        let outURL = ProjectWorkspaceStore.clipboardExportsDirectory
+            .appendingPathComponent("\(cleanName)-\(Int(Date().timeIntervalSince1970)).\(ext)")
+        let clipboardFileName = "\(cleanName).\(ext)"
+        activeExportDestinationLabel = String(localized: "Clipboard (\(clipboardFileName))")
+        beginExportProgress(config: config)
+
         activeExportTask?.cancel()
         activeExportTask = Task { @MainActor in
             do {
-                try await HardwareVideoExporter.exportProject(
-                    session: session,
-                    outputURL: outURL,
-                    config: capturedConfig
-                ) { progress in
-                    recordExportProgressSample(progress)
-                    DockProgressIndicatingController.shared.setProgress(progress)
-                }
-
+                try await encode(config, to: outURL)
                 guard !Task.isCancelled else { return }
-
                 CrashLog.note("export: finished")
-                DockProgressIndicatingController.shared.setProgress(nil)
-                isExporting = false
+                endExportProgress()
                 isShowingExportSheet = false
-                activeExportTask = nil
-
-                if isClipboardExport {
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.writeObjects([outURL as NSURL])
-                    NSSound.beep()
-                } else {
-                    NSWorkspace.shared.activateFileViewerSelecting([outURL])
-                }
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.writeObjects([outURL as NSURL])
+                NSSound.beep()
                 ReviewPrompt.noteSuccessfulExport(requestReview)
-            } catch is CancellationError {
-                DockProgressIndicatingController.shared.setProgress(nil)
-                isExporting = false
-                activeExportTask = nil
             } catch {
-                if Task.isCancelled {
-                    DockProgressIndicatingController.shared.setProgress(nil)
-                    isExporting = false
-                    activeExportTask = nil
-                    return
+                if error is CancellationError || Task.isCancelled {
+                    endExportProgress()
+                } else {
+                    failExport(error, config: config)
                 }
-                DockProgressIndicatingController.shared.setProgress(nil)
-                isExporting = false
-                activeExportTask = nil
-                exportError = error.localizedDescription
-                CrashLog.writeError("Export failed (\(capturedConfig.format) \(capturedConfig.resolutionHeight)p \(capturedConfig.fps) fps).", error: error)
             }
         }
+    }
+
+    /// Export to file starts encoding into a scratch folder right away and asks where to save at the same time, so a
+    /// short export is often done by the time the user picks a folder. Cancelling the save panel stops the encode and
+    /// deletes what it wrote; picking a path moves the files there once the encode finishes (spec/06 ADR-119).
+    private func runFileExport(config: HardwareVideoExporter.ExportConfiguration) {
+        let artifacts: ExportArtifacts
+        do {
+            artifacts = try ExportArtifacts(fileExtension: config.format.fileExtension)
+        } catch {
+            exportError = error.localizedDescription
+            return
+        }
+        let window = NSApp.keyWindow ?? NSApp.mainWindow
+        activeExportDestinationLabel = ""
+        beginExportProgress(config: config)
+
+        activeExportTask?.cancel()
+        activeExportTask = Task { @MainActor in
+            defer { artifacts.discard() }
+            let encoding = Task { @MainActor in
+                try await encode(config, to: artifacts.primaryURL)
+            }
+            await withTaskCancellationHandler {
+                guard let destination = await chooseExportDestination(config: config, window: window) else {
+                    CrashLog.note("export: save panel cancelled, discarding the export")
+                    encoding.cancel()
+                    _ = await encoding.result
+                    endExportProgress()   // the settings modal comes back, as before
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                activeExportDestinationLabel = destination.path
+
+                do {
+                    try await encoding.value
+                    try Task.checkCancellation()
+                    savingExportFileName = destination.lastPathComponent
+                    try await artifacts.move(to: destination)
+                    guard !Task.isCancelled else { return }
+                    CrashLog.note("export: finished")
+                    endExportProgress()
+                    isShowingExportSheet = false
+                    NSWorkspace.shared.activateFileViewerSelecting([destination])
+                    ReviewPrompt.noteSuccessfulExport(requestReview)
+                } catch {
+                    if error is CancellationError || Task.isCancelled {
+                        endExportProgress()
+                    } else {
+                        failExport(error, config: config)
+                    }
+                }
+            } onCancel: {
+                encoding.cancel()
+            }
+        }
+    }
+
+    /// Asks where to save, as a sheet on the editor window so the encode keeps running behind it. Returns nil when the
+    /// user cancels the panel or the replace prompt for the HEVC companion.
+    private func chooseExportDestination(config: HardwareVideoExporter.ExportConfiguration, window: NSWindow?) async -> URL? {
+        // Ensure NSSavePanel opens in expanded mode by default (showing the sidebar, file browser table, and "New Folder" button)
+        UserDefaults.standard.set(true, forKey: "NSNavPanelExpandedStateForSaveMode")
+
+        let savePanel = NSSavePanel()
+        savePanel.message = String(localized: "Where to save new recording export?")
+        savePanel.canCreateDirectories = true
+        savePanel.showsTagField = false
+        savePanel.isExtensionHidden = false
+        switch config.format {
+        case .mp4:
+            savePanel.allowedContentTypes = [.mpeg4Movie]
+        case .prores:
+            savePanel.allowedContentTypes = [.quickTimeMovie]
+        case .gif:
+            savePanel.allowedContentTypes = [.gif]
+        }
+        savePanel.nameFieldStringValue = "\(session.document.name).\(config.format.fileExtension)"
+
+        let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
+            if let window {
+                savePanel.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+            } else {
+                savePanel.begin { continuation.resume(returning: $0) }
+            }
+        }
+        guard response == .OK, let chosenURL = savePanel.url else { return nil }
+
+        // When exporting MP4 with `Both` codec, a companion `<name>-hevc.mp4` file is also written.
+        // If `<name>-hevc.mp4` already exists on disk (and wasn't already covered by NSSavePanel's primary file check), confirm replacement!
+        if config.format == .mp4 && config.mp4Codec == .both {
+            let hevcURL = ExportArtifacts.companionURL(for: chosenURL)
+            if !FileManager.default.fileExists(atPath: chosenURL.path) && FileManager.default.fileExists(atPath: hevcURL.path) {
+                let alert = NSAlert()
+                alert.alertStyle = .critical
+                if let cautionIcon = NSImage(named: NSImage.cautionName) {
+                    alert.icon = cautionIcon
+                }
+                alert.messageText = String(localized: "“\(hevcURL.lastPathComponent)” already exists. Do you want to replace it?")
+                let folderName = hevcURL.deletingLastPathComponent().lastPathComponent
+                alert.informativeText = folderName == "Desktop"
+                    ? String(localized: "A file or folder with the same name already exists on the Desktop. Replacing it will overwrite its current contents.")
+                    : String(localized: "A file or folder with the same name already exists in the folder \(folderName). Replacing it will overwrite its current contents.")
+                let replaceBtn = alert.addButton(withTitle: String(localized: "Replace"))
+                replaceBtn.hasDestructiveAction = true
+                alert.addButton(withTitle: String(localized: "Cancel"))
+                guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            }
+        }
+        return chosenURL
     }
 
     private func recordExportProgressSample(_ progress01: Double) {
@@ -1538,6 +1607,8 @@ public struct ProjectEditorWindowView: View {
     }
 
     private func cancelActiveExport() {
+        // The encode is done and the file is being moved into place; stopping now would leave a half-copied file.
+        guard savingExportFileName == nil else { return }
         activeExportTask?.cancel()
         activeExportTask = nil
         DockProgressIndicatingController.shared.setProgress(nil)
@@ -3255,6 +3326,8 @@ private struct ExportSettingsModalView: View {
 private struct ExportingFullOverlayView: View {
     let projectName: String
     let destinationPath: String
+    /// Non-nil while the finished file moves to the picked path.
+    let savingFileName: String?
     let progress: Double
     let startedAtMs: Double
     let measurementStart: (progress01: Double, atMs: Double)?
@@ -3368,7 +3441,11 @@ private struct ExportingFullOverlayView: View {
 
                     // Time Elapsed & Remaining ETA (`00:04 • 00:06 left`)
                     Group {
-                        if progress <= 0.001 {
+                        if let savingFileName {
+                            Text("Saving to \(savingFileName)...")
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } else if progress <= 0.001 {
                             Text("Preparing export...")
                         } else if let remainingMs = timeLeftMs {
                             Text("\(formatMMSS(elapsedMs, roundCeil: false)) • \(formatMMSS(remainingMs, roundCeil: true)) left")
@@ -3400,6 +3477,8 @@ private struct ExportingFullOverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { isHoveringStop = $0 }
+                .disabled(savingFileName != nil)
+                .opacity(savingFileName != nil ? 0.4 : 1)
             }
         }
         .onReceive(clockTimer) { _ in

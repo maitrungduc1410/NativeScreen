@@ -2078,3 +2078,29 @@ records the first ones as kinds because they are system cursors there.
 - **Measured** with the cursors of two installed browsers at 32, 40, 48, 56 and 64 px (40, 48 and 56 by both pixel-repeat
   rules): each of the ten found exactly once in each, no system cursor taken for one except the cross as `crosshair`.
   The ten pictures of the 150 % recording all match at 0.00.
+
+## 119. ADR-119: Export to File Starts Before the Save Panel Closes
+
+Export to file used to ask where to save first and start encoding after. Now Export starts encoding at once and shows the
+save panel at the same time, so a short export is often done by the time the user picks a folder.
+
+- **Scratch folder.** Each run writes to `$TMPDIR/NativeScreen Export Artifacts/<UUID>/export.<ext>` (`ExportArtifacts`),
+  and an MP4 with `Both` codecs writes `export-hevc.mp4` next to it. A folder per run keeps two project windows that
+  export at once apart. In the App Store build `$TMPDIR` is inside the container, which the sandbox allows.
+- **Save panel.** It is a sheet on the editor window (`beginSheetModal`), not `runModal`, so the encode keeps running on
+  the main actor behind it. The progress overlay shows behind the sheet with no destination until one is picked.
+- **Picked a path.** The encode is awaited if it is still running, then the files move there: an existing file is
+  removed first (the save panel, or the replace prompt for the HEVC companion, already asked), then `moveItem`, which
+  renames on the same volume and copies across volumes. The move runs off the main thread. Moving into the path the
+  panel granted is allowed in the sandbox.
+- **Saving.** A copy to another volume can take seconds for a large file, with the bar already at 100%. While the move
+  runs, the line under the bar reads "Saving to <file name>..." and Stop export (and Esc) does nothing, since stopping
+  halfway would leave a partial file at the destination.
+- **Cancelled the panel.** The encode is cancelled and awaited, the scratch folder is deleted, and the export settings
+  modal comes back, as before. A failed encode is reported only after a path is picked, so the panel never closes on
+  its own.
+- **Stop export and leftovers.** Stop export cancels the encode and deletes the scratch folder after it ends. A crash or
+  force quit can leave folders behind, so the whole `NativeScreen Export Artifacts` folder is deleted at launch, before
+  any export can start.
+- **Not changed.** Export to clipboard writes straight to `Clipboard Exports`. Exports started by MCP tools write to the
+  path they were given.

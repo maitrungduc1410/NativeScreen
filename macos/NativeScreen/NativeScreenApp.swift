@@ -8,6 +8,7 @@ import AppKit
 final class NativeScreenAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         CrashLog.didFinishLaunching()
+        ExportArtifacts.removeLeftovers()
         MainMenuOrder.install()
         AppSettings.shared.applyAppearance()
         if let appMenuItem = NSApp.mainMenu?.items.first {

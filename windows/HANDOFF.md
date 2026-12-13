@@ -27,6 +27,18 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-13, Export to file starts before the save panel closes (macOS done, Windows to do)
+
+### Writer (macOS)
+- **Scope:** `Engine/ExportArtifacts.swift` (new), `runHardwareExport` in `Views/ProjectEditorWindowView.swift` (split into clipboard and file paths, `chooseExportDestination`), leftover cleanup in `NativeScreenApp.swift`. Spec: `spec/06` ADR-119.
+- **What changed:** clicking Export (to file) starts encoding into `$TMPDIR/NativeScreen Export Artifacts/<UUID>/export.<ext>` and shows the save panel as a sheet at the same time. Pick a path: wait for the encode if needed, then move the file (and `-hevc.mp4` companion) there, replacing an existing one. Cancel the panel: cancel the encode, delete the scratch folder, the settings modal comes back. While the file moves into place the overlay line reads "Saving to <file name>..." (new key `Saving to %@...`, 15 languages) and Stop export / Esc are disabled. The whole scratch root is deleted at launch. Clipboard and MCP exports are unchanged.
+- **Built on macOS:** Debug builds of `NativeScreen` and `NativeScreen AppStore` succeed. The move/replace/cleanup helper was run in a small test (same volume, replacing an existing file, companion file). The full flow in the editor was not driven.
+- **How to verify (Windows):** export a short project to file and wait a few seconds before picking a folder: the progress overlay runs behind the dialog and the file appears right after you confirm. Cancel the dialog: no file anywhere, the scratch folder under `%TEMP%` is gone, settings come back. Export a long project to another drive and pick the path after the encode ends: "Saving to <name>..." shows during the copy, Stop export is dimmed, then the file is there and the scratch folder removed. Kill the app mid-export, relaunch: the scratch root is gone.
+- **Windows notes:** `FileSavePicker` / `IFileSaveDialog` must not block the UI thread that drives the encoder; show it async while the export task runs. Use `File.Move(src, dst, overwrite: true)` (copies across volumes).
+- **Risks / unsure:** if the user leaves the panel open past the end of the encode, the file sits in the scratch folder until they choose; that is expected. A failed encode is shown only after a path is picked.
+
+### Verifier (Windows)
+
 ## 2026-12-11, Capture picker restyle: bigger quiet start button, swaying app icon (macOS done, Windows done)
 
 ### Writer (macOS)
