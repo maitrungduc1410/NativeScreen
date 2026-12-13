@@ -44,6 +44,11 @@ public final class ProjectWorkspaceStore: NSObject, NSWindowDelegate {
         !editorWindowsBySessionID.isEmpty
     }
 
+    /// The editor window showing `session`, e.g. to attach a sheet to it even when another window is key.
+    public func editorWindow(for session: ProjectSession) -> NSWindow? {
+        editorWindowsBySessionID[session.id]
+    }
+
     /// The folder from `Settings > Recording > Save new projects to`, or nil while the App Store build has none yet.
     private static var chosenProjectsDirectoryPath: String? {
         let path = UserDefaults.standard.string(forKey: AppSettings.Keys.projectsDirectory) ?? AppSettings.defaultProjectsDirectoryPath
@@ -474,6 +479,16 @@ public final class ProjectWorkspaceStore: NSObject, NSWindowDelegate {
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard let (sessionID, _) = editorWindowsBySessionID.first(where: { $0.value === sender }),
               let session = sessionsByID[sessionID] else { return true }
+        // The export runs in this window; closing it would leave the export going with nothing to stop it, and Quit
+        // would no longer see it.
+        if session.isExportRunning {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "An export is still running. Stop it and close the window?")
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            alert.addButton(withTitle: String(localized: "Stop export")).hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn else { return false }
+        }
         return confirmUnsavedChanges(of: session)
     }
 
@@ -508,8 +523,13 @@ public final class ProjectWorkspaceStore: NSObject, NSWindowDelegate {
         dontSave.hasDestructiveAction = true
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            try? session.saveNow()
-            return true
+            do {
+                try session.saveNow()
+                return true
+            } catch {
+                NSAlert(error: error).runModal()
+                return false
+            }
         case .alertThirdButtonReturn:
             session.discardUnsavedChanges()
             return true
@@ -552,6 +572,7 @@ public final class ProjectWorkspaceStore: NSObject, NSWindowDelegate {
             closeColorPresetStudioWindow(for: sessionID)
             if let session = sessionsByID.removeValue(forKey: sessionID) {
                 NotificationCenter.default.post(name: Self.editorWillCloseNotification, object: session)
+                session.agentExport?.stop()   // an editor export is stopped by the editor view, on the notification above
                 session.prepareForClose()
                 if !session.isDeletedFromDisk {
                     if AppSettings.shared.autosaveEnabled {

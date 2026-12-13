@@ -390,7 +390,6 @@ public final class ProjectSession: Identifiable {
 
     public func saveNow() throws {
         guard !isDeletedFromDisk else { return }
-        hasUnsavedChanges = false
         var updatedDoc = document
         updatedDoc.updatedAt = ISO8601DateFormatter().string(from: Date())
 
@@ -404,6 +403,8 @@ public final class ProjectSession: Identifiable {
         let projectData = try encoder.encode(updatedDoc)
         let projectJSONURL = packageURL.appendingPathComponent("project.json")
         try projectData.write(to: projectJSONURL, options: .atomic)
+        // Only once the file is written: a failed save keeps the edits marked unsaved, so closing still asks.
+        hasUnsavedChanges = false
     }
 
     public func saveProjectWithToast() {

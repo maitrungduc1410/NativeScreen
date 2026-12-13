@@ -27,6 +27,19 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-13, Export to file: save panel keys, sheet window, startup disk full, stale runs (macOS done, Windows to check)
+
+### Writer (macOS)
+- **Scope:** fixes to ADR-119 in `Views/ProjectEditorWindowView.swift`, `Engine/ExportArtifacts.swift`, `Document/ProjectWorkspaceStore.swift`. Spec: `spec/06` ADR-119 (new bullets "Keys and the sheet" and "Startup disk full").
+- **What changed:** the editor key monitor no longer swallows keys while the export save panel is open (name field, Return, Esc work). Esc or Stop export while the panel is open closes the panel and runs the normal Cancel path. The sheet attaches to this project's editor window instead of whatever window is key. If the encode fails because the startup disk is full and the picked path is on another volume (or unknown), the export restarts from 0% straight to the picked path.
+- **Built on macOS:** Debug builds of `NativeScreen` and `NativeScreen AppStore` succeed. Not driven in the editor.
+- **How to verify (Windows):** with the save dialog open, typing a name and pressing Enter/Esc must work (check the editor's key handling does not eat them). Fill `%TEMP%`'s drive almost full, export a long project to another drive: the export restarts and finishes on the target drive instead of failing.
+- **Whole-app review fixes:** scratch folders are now `<pid>-<UUID>` and launch only deletes those of dead processes (two Mac copies share `$TMPDIR`; Windows already guards with the mutex). Closing an editor while it exports asks "An export is still running. Stop it and close the window?" (new key, 14 languages) and stops the export. `saveNow()` clears "unsaved" only after the write succeeds, and Save in the unsaved-changes prompt shows the error and keeps the window open. Windows should check the same two close/save paths.
+- **Measured (Debug build, MCP-driven, screen locked):** 9 open/close cycles of one project and a 3-window run return to the start footprint (about 125 to 160 MB), no app objects left in `heap`, `leaks` shows only system/SwiftUI internals (23 KB). Exports of a 60 s 1080p60 clip: MP4 4K60 46 s, peak 1.07 GB; MP4 1080p60 20 s, peak 650 MB; ProRes 1080p30 23 s, peak 550 MB; GIF 720p30 61 s, peak 500 MB.
+- **Checked by hand (screen unlocked):** typing a name with Space, J, K, L in the save panel goes to the field, Esc cancels and brings the export settings back, Return saves (the encode had already finished behind the panel, so the save was instant). The close button during an export shows the new alert: Cancel keeps the export going, Stop export closes the window, leaves no file and no scratch folder, CPU back to 0%. Preview playback of a 1080p60 project: about 45% of one core in a Debug build, main thread about 11% busy drawing. A 40 s display recording: about 10% CPU, 257 MB while recording, 164 MB after closing both projects, no recording objects left in `heap`. `leaks` now also lists one 512 KB block: the crash logger's alternate signal stack, held only by the kernel, a false positive.
+- **Run ID:** each export run now has an ID; a stopped run that winds down after a new export started no longer hides the new overlay or overwrites its progress (clipboard exports too). Windows should guard its export state the same way.
+- **Risks / unsure:** the out-of-space check relies on the writer reporting a disk-full error (Cocoa `NSFileWriteOutOfSpaceError`, POSIX `ENOSPC` or `AVError.diskFull`, also as an underlying error). A GIF export reports its own error and does not retry.
+
 ## 2026-12-13, Export to file starts before the save panel closes (macOS done, Windows done)
 
 ### Writer (macOS)
@@ -50,15 +63,6 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
   - 720p save to a folder: the toast said "Exported Mapleboard demo.mp4", the file (28.7 MB) was there, and the run folder was gone.
   - A fake leftover folder was deleted at launch.
   - `ExportArtifactsTests`: 4 passed (move with companion and replace, primary only, leftovers, missing root). Build: 0 warnings.
-- **Review fixes (same day):**
-  - A missing scratch file is now an error, not "Exported".
-  - Each run folder holds `in-use.lock`, and launch cleanup deletes only unlocked folders, so another copy of the app (Store, installed, Debug) cannot delete a running export.
-  - Any way out of the export cancels and awaits the encode.
-  - Cancelling the dialog brings the settings back only when the export started from them (not After Recording).
-  - After Recording export now also starts in an editor that is already open.
-  - Both codecs: one progress reporter per pass, so the bar no longer jumps to 100% and back.
-  - Folder deletes run on a worker thread.
-  - Checked: `ExportArtifactsTests` 5 passed, build 0 warnings. In the sandbox, a fake crashed folder was removed at launch; cancelling the dialog brought the settings back and left no scratch files.
 
 ## 2026-12-11, Capture picker restyle: bigger quiet start button, swaying app icon (macOS done, Windows done)
 

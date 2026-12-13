@@ -2100,19 +2100,30 @@ save panel at the same time, so a short export is often done by the time the use
   modal comes back, as before. A failed encode is reported only after a path is picked, so the panel never closes on
   its own.
 - **Stop export and leftovers.** Stop export cancels the encode and deletes the scratch folder after it ends. A crash or
-  force quit can leave folders behind, so the whole `NativeScreen Export Artifacts` folder is deleted at launch, before
-  any export can start.
+  force quit can leave folders behind, so they are deleted at launch, before any export can start. Each folder is named
+  `<pid>-<UUID>` and only folders whose process is gone are deleted: the Mac app has no single-instance lock, and two
+  copies (a build from Xcode next to the installed app) share `$TMPDIR`.
+- **Closing the window.** Closing an editor while it exports asks to stop the export first. Without that the export ran
+  on with no way to stop it, and Quit no longer saw it because the session had left the workspace. On close the editor
+  export is cancelled (`editorWillCloseNotification`) and an agent export is stopped.
+- **Run ID.** Stop export hides the overlay at once, but the encoder needs a moment to wind down, and the user can start
+  a new export meanwhile. Each run gets an ID (`activeExportRunID`); progress samples, the end of a run and its error
+  only touch the editor state while that ID is still current, so a late stopped run cannot hide or reset the new one.
+  This covers export to clipboard too.
+- **Keys and the sheet.** The editor's keyDown monitor swallows every key while an export runs (Esc stops it). While
+  the save panel (or the companion replace prompt) is open, the monitor passes every key through, so the name field,
+  Return and Esc work in the panel. Stop export or Esc at that point closes the panel, which then runs the Cancel path
+  above. The sheet goes on this project's own editor window (`ProjectWorkspaceStore.editorWindow(for:)`), since a quick
+  export can start while another window is still key.
+- **Startup disk full.** The scratch folder is on the startup disk, which can fill up while the picked disk has room
+  (a large ProRes to an external drive). If the encode fails with an out-of-space error, a path is picked and it is not
+  known to be on the same volume, the scratch folder is deleted and the export runs again straight to the picked path,
+  from 0%.
 - **Not changed.** Export to clipboard writes straight to `Clipboard Exports`. Exports started by MCP tools write to the
   path they were given.
 - **Windows.** The scratch folder is `%TEMP%\NativeScreen Export Artifacts\<GUID>\` (`ExportArtifacts` in
   `NativeScreen.Export`). `FileSavePicker` runs in a separate picker process, so the encode and its progress keep going
   on the UI thread while it is open. The move is `File.Move(overwrite: true)` on a worker thread, which renames on the
-  same drive and copies across drives. A missing primary file is an error, never a silent "Exported".
-- **Windows leftovers.** The Store, installed and development copies of the app each have their own single-instance
-  lock but share `%TEMP%`, so the instance lock cannot tell a leftover from a running export. Each run folder holds
-  `in-use.lock` open with no sharing, and the launch cleanup (on a worker thread) deletes only folders whose lock it can
-  open. The scratch folder is also deleted on a worker thread when the export ends, since it can hold gigabytes.
-- **Windows cancel and failure.** Whatever ends the export (a cancelled dialog, a failed move, an unexpected exception),
-  the encode is cancelled and awaited before the overlay closes, so it never keeps writing with nothing on screen.
-  Cancelling the dialog brings the export settings back only when the export was started from them, not from the
-  After Recording action.
+  same drive and copies across drives. Leftovers are deleted at launch only by the instance that owns the app (the
+  single-instance mutex), so a second instance can never delete a running export. Cancelling the dialog brings the
+  export settings back.

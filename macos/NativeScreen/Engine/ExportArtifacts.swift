@@ -1,9 +1,12 @@
-aimport Foundation
+import AVFoundation
+import Foundation
 
 /// Scratch folder for one export to file. The export starts writing here as soon as the user clicks Export, while the
 /// save panel is still open, and the files move to the chosen path once both are done (spec/06 ADR-119).
 struct ExportArtifacts: Sendable {
-    /// Parent of every run's folder. Leftovers from a crash or a force quit are removed at launch.
+    /// Parent of every run's folder. Leftovers from a crash or a force quit are removed at launch. Each folder name
+    /// starts with the process ID, because two copies of the app (say a build from Xcode next to the installed one)
+    /// share `$TMPDIR` and must not delete each other's running exports.
     static var rootDirectory: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("NativeScreen Export Artifacts", isDirectory: true)
     }
@@ -13,7 +16,7 @@ struct ExportArtifacts: Sendable {
     let primaryURL: URL
 
     init(fileExtension: String) throws {
-        directory = Self.rootDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        directory = Self.rootDirectory.appendingPathComponent("\(getpid())-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         primaryURL = directory.appendingPathComponent("export.\(fileExtension)")
     }
@@ -43,12 +46,42 @@ struct ExportArtifacts: Sendable {
         }.value
     }
 
+    /// True when `url` is on the same volume as the scratch folder, nil when either volume can't be read (the sandbox
+    /// may not let us look at the picked folder).
+    func isOnSameVolume(as url: URL) -> Bool? {
+        let key: Set<URLResourceKey> = [.volumeIdentifierKey]
+        guard let here = try? directory.resourceValues(forKeys: key).volumeIdentifier as? NSObject,
+              let there = try? url.deletingLastPathComponent().resourceValues(forKeys: key).volumeIdentifier as? NSObject
+        else { return nil }
+        return here.isEqual(there)
+    }
+
+    /// The scratch folder sits on the startup disk, which may be full while the picked disk is not.
+    static func isOutOfSpace(_ error: Error) -> Bool {
+        let ns = error as NSError
+        switch (ns.domain, ns.code) {
+        case (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError),
+             (NSPOSIXErrorDomain, Int(ENOSPC)),
+             (AVFoundationErrorDomain, AVError.Code.diskFull.rawValue):
+            return true
+        default:
+            guard let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error else { return false }
+            return isOutOfSpace(underlying)
+        }
+    }
+
     func discard() {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    /// Called once at launch, before any export can start.
+    /// Called once at launch, before any export can start. Deletes the folders of processes that are gone.
     static func removeLeftovers() {
-        try? FileManager.default.removeItem(at: rootDirectory)
+        let fm = FileManager.default
+        guard let folders = try? fm.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil) else { return }
+        for folder in folders {
+            let prefix = folder.lastPathComponent.split(separator: "-", maxSplits: 1).first.map(String.init) ?? ""
+            if let pid = pid_t(prefix), pid != getpid(), kill(pid, 0) == 0 || errno == EPERM { continue }
+            try? fm.removeItem(at: folder)
+        }
     }
 }

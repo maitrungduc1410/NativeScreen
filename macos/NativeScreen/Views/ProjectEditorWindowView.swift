@@ -37,9 +37,14 @@ public struct ProjectEditorWindowView: View {
     @State private var exportLatestSample: (progress01: Double, atMs: Double)?
     @State private var activeExportDestinationLabel: String = ""
     @State private var activeExportTask: Task<Void, Never>?
+    /// The export that owns the progress state. A stopped export can take a moment to wind down; by then a new one may
+    /// have started, so its late progress and end-of-run updates are ignored unless the ID still matches.
+    @State private var activeExportRunID: UUID?
     /// Set while a finished export moves from the scratch folder to the picked path (a copy when it is on another
     /// volume). The overlay says so, and the export can no longer be stopped.
     @State private var savingExportFileName: String?
+    /// The save panel of an export to file, while it is open. Keys go to it, and stopping the export closes it.
+    @State private var exportSavePanel: NSSavePanel?
     @State private var exportError: String?
     @Environment(\.requestReview) private var requestReview
     @State private var keyEventMonitor: Any?
@@ -889,6 +894,14 @@ public struct ProjectEditorWindowView: View {
         .onReceive(NotificationCenter.default.publisher(for: ProjectWorkspaceStore.editorWillCloseNotification, object: session)) { _ in
             // The monitors capture this view (and the session); AppKit would keep them alive after the window closes.
             removeEditorKeyMonitor()
+            // The user agreed to stop a running export before the window closed (`windowShouldClose`). A file that is
+            // already moving into place finishes moving; nothing else is revealed or reported.
+            if activeExportTask != nil {
+                activeExportTask?.cancel()
+                activeExportTask = nil
+                activeExportRunID = nil
+                DockProgressIndicatingController.shared.setProgress(nil)
+            }
         }
         .onChange(of: session.needsFaceTrack, initial: true) { _, _ in
             session.ensureFaceTrack()
@@ -1026,6 +1039,9 @@ public struct ProjectEditorWindowView: View {
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // While the inspector records a shortcut's keys, every key (C, Space, ⌘K...) belongs to the recorder.
             if session.isRecordingShortcutKeys { return event }
+            // The export save panel (and its replace prompt) is a sheet on this window: its name field, Return and Esc
+            // must reach it instead of the editor shortcuts below.
+            if exportSavePanel != nil { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
             // `⌘K` toggles the Command Menu from anywhere (even when the search field inside Command Menu is focused!)
@@ -1406,33 +1422,44 @@ public struct ProjectEditorWindowView: View {
         }
     }
 
-    /// Resets the progress state and shows the full-window progress overlay.
-    private func beginExportProgress(config: HardwareVideoExporter.ExportConfiguration) {
+    /// Resets the progress state and shows the full-window progress overlay. Returns the run's ID for the calls below.
+    private func beginExportProgress(config: HardwareVideoExporter.ExportConfiguration) -> UUID {
+        let runID = UUID()
+        activeExportRunID = runID
+        resetExportProgress()
+        exportError = nil
+        isExporting = true
+        CrashLog.note("export: start, \(config.format) \(config.resolutionHeight)p \(config.fps) fps, \(config.target)")
+        return runID
+    }
+
+    private func resetExportProgress() {
         exportStartedAtMs = ProcessInfo.processInfo.systemUptime * 1000.0
         exportMeasurementStart = nil
         exportLatestSample = nil
         exportProgress = 0.0
-        exportError = nil
-        isExporting = true
         DockProgressIndicatingController.shared.setProgress(0.0)
-        CrashLog.note("export: start, \(config.format) \(config.resolutionHeight)p \(config.fps) fps, \(config.target)")
     }
 
-    private func endExportProgress() {
+    private func endExportProgress(_ runID: UUID) {
+        guard activeExportRunID == runID else { return }
+        activeExportRunID = nil
         DockProgressIndicatingController.shared.setProgress(nil)
         savingExportFileName = nil
         isExporting = false
         activeExportTask = nil
     }
 
-    private func failExport(_ error: Error, config: HardwareVideoExporter.ExportConfiguration) {
-        endExportProgress()
+    private func failExport(_ error: Error, config: HardwareVideoExporter.ExportConfiguration, runID: UUID) {
+        guard activeExportRunID == runID else { return }
+        endExportProgress(runID)
         exportError = error.localizedDescription
         CrashLog.writeError("Export failed (\(config.format) \(config.resolutionHeight)p \(config.fps) fps).", error: error)
     }
 
-    private func encode(_ config: HardwareVideoExporter.ExportConfiguration, to url: URL) async throws {
+    private func encode(_ config: HardwareVideoExporter.ExportConfiguration, to url: URL, runID: UUID) async throws {
         try await HardwareVideoExporter.exportProject(session: session, outputURL: url, config: config) { progress in
+            guard activeExportRunID == runID else { return }
             recordExportProgressSample(progress)
             DockProgressIndicatingController.shared.setProgress(progress)
         }
@@ -1445,15 +1472,15 @@ public struct ProjectEditorWindowView: View {
             .appendingPathComponent("\(cleanName)-\(Int(Date().timeIntervalSince1970)).\(ext)")
         let clipboardFileName = "\(cleanName).\(ext)"
         activeExportDestinationLabel = String(localized: "Clipboard (\(clipboardFileName))")
-        beginExportProgress(config: config)
+        let runID = beginExportProgress(config: config)
 
         activeExportTask?.cancel()
         activeExportTask = Task { @MainActor in
             do {
-                try await encode(config, to: outURL)
+                try await encode(config, to: outURL, runID: runID)
                 guard !Task.isCancelled else { return }
                 CrashLog.note("export: finished")
-                endExportProgress()
+                endExportProgress(runID)
                 isShowingExportSheet = false
                 let pb = NSPasteboard.general
                 pb.clearContents()
@@ -1462,9 +1489,9 @@ public struct ProjectEditorWindowView: View {
                 ReviewPrompt.noteSuccessfulExport(requestReview)
             } catch {
                 if error is CancellationError || Task.isCancelled {
-                    endExportProgress()
+                    endExportProgress(runID)
                 } else {
-                    failExport(error, config: config)
+                    failExport(error, config: config, runID: runID)
                 }
             }
         }
@@ -1481,43 +1508,53 @@ public struct ProjectEditorWindowView: View {
             exportError = error.localizedDescription
             return
         }
-        let window = NSApp.keyWindow ?? NSApp.mainWindow
+        // This editor's own window: a quick export can run while another window is still key.
+        let window = ProjectWorkspaceStore.shared.editorWindow(for: session) ?? NSApp.keyWindow
         activeExportDestinationLabel = ""
-        beginExportProgress(config: config)
+        let runID = beginExportProgress(config: config)
 
         activeExportTask?.cancel()
         activeExportTask = Task { @MainActor in
             defer { artifacts.discard() }
             let encoding = Task { @MainActor in
-                try await encode(config, to: artifacts.primaryURL)
+                try await encode(config, to: artifacts.primaryURL, runID: runID)
             }
             await withTaskCancellationHandler {
                 guard let destination = await chooseExportDestination(config: config, window: window) else {
                     CrashLog.note("export: save panel cancelled, discarding the export")
                     encoding.cancel()
                     _ = await encoding.result
-                    endExportProgress()   // the settings modal comes back, as before
+                    endExportProgress(runID)   // the settings modal comes back, as before
                     return
                 }
                 guard !Task.isCancelled else { return }
                 activeExportDestinationLabel = destination.path
 
                 do {
-                    try await encoding.value
-                    try Task.checkCancellation()
-                    savingExportFileName = destination.lastPathComponent
-                    try await artifacts.move(to: destination)
+                    do {
+                        try await encoding.value
+                        try Task.checkCancellation()
+                        savingExportFileName = destination.lastPathComponent
+                        try await artifacts.move(to: destination)
+                    } catch let error where savingExportFileName == nil && !Task.isCancelled
+                                && ExportArtifacts.isOutOfSpace(error) && artifacts.isOnSameVolume(as: destination) != true {
+                        // The startup disk filled up, but the picked disk may have room: encode again, straight there.
+                        CrashLog.note("export: scratch disk full, encoding straight to the destination")
+                        artifacts.discard()
+                        resetExportProgress()
+                        try await encode(config, to: destination, runID: runID)
+                    }
                     guard !Task.isCancelled else { return }
                     CrashLog.note("export: finished")
-                    endExportProgress()
+                    endExportProgress(runID)
                     isShowingExportSheet = false
                     NSWorkspace.shared.activateFileViewerSelecting([destination])
                     ReviewPrompt.noteSuccessfulExport(requestReview)
                 } catch {
                     if error is CancellationError || Task.isCancelled {
-                        endExportProgress()
+                        endExportProgress(runID)
                     } else {
-                        failExport(error, config: config)
+                        failExport(error, config: config, runID: runID)
                     }
                 }
             } onCancel: {
@@ -1546,6 +1583,8 @@ public struct ProjectEditorWindowView: View {
             savePanel.allowedContentTypes = [.gif]
         }
         savePanel.nameFieldStringValue = "\(session.document.name).\(config.format.fileExtension)"
+        exportSavePanel = savePanel
+        defer { exportSavePanel = nil }
 
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
             if let window {
@@ -1609,8 +1648,14 @@ public struct ProjectEditorWindowView: View {
     private func cancelActiveExport() {
         // The encode is done and the file is being moved into place; stopping now would leave a half-copied file.
         guard savingExportFileName == nil else { return }
+        // Still asking where to save: close the panel, and `runFileExport` stops the encode as for Cancel.
+        if let exportSavePanel {
+            exportSavePanel.cancel(nil)
+            return
+        }
         activeExportTask?.cancel()
         activeExportTask = nil
+        activeExportRunID = nil
         DockProgressIndicatingController.shared.setProgress(nil)
         withAnimation(.easeOut(duration: 0.15)) {
             isExporting = false
