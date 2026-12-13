@@ -4,9 +4,17 @@ namespace NativeScreen.Export;
 /// Scratch folder for one export to file. The export starts writing here as soon as the user clicks Export, while the
 /// save dialog is still open, and the files move to the chosen path once both are done (spec/06 ADR-119).
 /// </summary>
-public sealed class ExportArtifacts
+public sealed class ExportArtifacts : IDisposable
 {
     public const string RootName = "NativeScreen Export Artifacts";
+
+    /// <summary>
+    /// Held open with no sharing while the run lives. The Store, installed and development copies of the app share
+    /// %TEMP% but not the single-instance lock, so leftovers are only folders whose lock nobody holds.
+    /// </summary>
+    private const string LockName = "in-use.lock";
+
+    private FileStream? inUse;
 
     /// <summary>Parent of every run's folder. Leftovers from a crash or a killed process are removed at launch.</summary>
     public static string DefaultRoot => Path.Combine(Path.GetTempPath(), RootName);
@@ -19,8 +27,20 @@ public sealed class ExportArtifacts
     public ExportArtifacts(string extension, string? root = null)
     {
         Directory = Path.Combine(root ?? DefaultRoot, Guid.NewGuid().ToString("D").ToUpperInvariant());
-        System.IO.Directory.CreateDirectory(Directory);
         PrimaryPath = Path.Combine(Directory, "export" + (extension.StartsWith('.') ? extension : "." + extension));
+        for (var attempt = 0; ; attempt++)
+        {
+            System.IO.Directory.CreateDirectory(Directory);
+            try
+            {
+                inUse = new FileStream(Path.Combine(Directory, LockName), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+                break;
+            }
+            catch (DirectoryNotFoundException) when (attempt < 3)
+            {
+                // Leftover cleanup in another copy took the folder before it was locked: make it again.
+            }
+        }
     }
 
     /// <summary>The exporter names the HEVC companion after the primary file: <c>&lt;name&gt;-hevc.mp4</c> in the same folder.</summary>
@@ -30,41 +50,75 @@ public sealed class ExportArtifacts
     /// <summary>
     /// Moves what the export wrote to <paramref name="destination"/> (and its companion next to it), replacing what is
     /// there: the save dialog already asked. A move renames on the same volume and copies across volumes, so this runs
-    /// off the UI thread.
+    /// off the UI thread. A missing primary file is an error: the export must not report a file it did not save.
     /// </summary>
     public Task MoveToAsync(string destination) => Task.Run(() =>
     {
-        foreach (var (source, target) in new[] { (PrimaryPath, destination), (CompanionPath(PrimaryPath), CompanionPath(destination)) })
+        File.Move(PrimaryPath, destination, overwrite: true);
+        var companion = CompanionPath(PrimaryPath);
+        if (File.Exists(companion))
         {
-            if (File.Exists(source))
-            {
-                File.Move(source, target, overwrite: true);
-            }
+            File.Move(companion, CompanionPath(destination), overwrite: true);
         }
     });
 
-    public void Discard()
+    /// <summary>Releases the folder and deletes it on a worker thread: it can hold gigabytes.</summary>
+    public Task Discard()
     {
+        inUse?.Dispose();
+        inUse = null;
+        var directory = Directory;
+        return Task.Run(() => DeleteQuietly(directory));
+    }
+
+    public void Dispose() => _ = Discard();
+
+    /// <summary>
+    /// Called once at launch, by the instance that owns the app, before any export can start. Deletes every run folder
+    /// whose lock can be taken: a crash released it, while a running export in another copy of the app still holds it.
+    /// </summary>
+    public static void RemoveLeftovers(string? root = null)
+    {
+        string[] folders;
         try
         {
-            System.IO.Directory.Delete(Directory, recursive: true);
+            folders = System.IO.Directory.GetDirectories(root ?? DefaultRoot);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // Removed at the next launch.
+            return;
+        }
+
+        foreach (var folder in folders)
+        {
+            try
+            {
+                using (new FileStream(Path.Combine(folder, LockName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                }
+            }
+            catch (FileNotFoundException)
+            {
+                // No lock: a run that crashed before taking it, or one just being made, which makes its folder again.
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            DeleteQuietly(folder);
         }
     }
 
-    /// <summary>Called once at launch, by the instance that owns the app, before any export can start.</summary>
-    public static void RemoveLeftovers(string? root = null)
+    private static void DeleteQuietly(string directory)
     {
         try
         {
-            System.IO.Directory.Delete(root ?? DefaultRoot, recursive: true);
+            System.IO.Directory.Delete(directory, recursive: true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // Missing, or a file is still open: try again next launch.
+            // Missing, or a file is still open: removed at a later launch.
         }
     }
 }

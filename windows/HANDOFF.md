@@ -50,6 +50,15 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
   - 720p save to a folder: the toast said "Exported Mapleboard demo.mp4", the file (28.7 MB) was there, and the run folder was gone.
   - A fake leftover folder was deleted at launch.
   - `ExportArtifactsTests`: 4 passed (move with companion and replace, primary only, leftovers, missing root). Build: 0 warnings.
+- **Review fixes (same day):**
+  - A missing scratch file is now an error, not "Exported".
+  - Each run folder holds `in-use.lock`, and launch cleanup deletes only unlocked folders, so another copy of the app (Store, installed, Debug) cannot delete a running export.
+  - Any way out of the export cancels and awaits the encode.
+  - Cancelling the dialog brings the settings back only when the export started from them (not After Recording).
+  - After Recording export now also starts in an editor that is already open.
+  - Both codecs: one progress reporter per pass, so the bar no longer jumps to 100% and back.
+  - Folder deletes run on a worker thread.
+  - Checked: `ExportArtifactsTests` 5 passed, build 0 warnings. In the sandbox, a fake crashed folder was removed at launch; cancelling the dialog brought the settings back and left no scratch files.
 
 ## 2026-12-11, Capture picker restyle: bigger quiet start button, swaying app icon (macOS done, Windows done)
 

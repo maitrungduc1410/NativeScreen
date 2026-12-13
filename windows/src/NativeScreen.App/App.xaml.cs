@@ -68,11 +68,11 @@ public partial class App : Application
             Environment.Exit(0);
         }
 
-        // Scratch folders of exports to file that a crash left behind, before any export can start. A second instance
-        // that could not hand over its folder must not delete the running one's (spec/06 ADR-119).
+        // Scratch folders of exports to file that a crash left behind, off the UI thread: they can hold gigabytes. Folders
+        // another copy of the app is still writing are locked and kept (spec/06 ADR-119).
         if (owner)
         {
-            NativeScreen.Export.ExportArtifacts.RemoveLeftovers();
+            _ = Task.Run(() => NativeScreen.Export.ExportArtifacts.RemoveLeftovers());
         }
 
         // NS_LANGUAGE overrides the setting for one run, for checking a layout in another language.

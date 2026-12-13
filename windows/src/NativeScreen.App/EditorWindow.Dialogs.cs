@@ -304,7 +304,7 @@ public sealed partial class EditorWindow
         Grid.SetColumn(cancel, 3);
         row.Children.Add(cancel);
         var start = new Button { Style = Ui.StyleOf("NsPrimaryButton"), Content = Loc.T(exportToClipboard ? "Export to clipboard" : "Export to file..."), Height = 38, CornerRadius = new CornerRadius(9) };
-        start.Click += (_, _) => _ = StartExport();
+        start.Click += (_, _) => _ = StartExport(fromSettings: true);
         Grid.SetColumn(start, 4);
         row.Children.Add(start);
         footer.Children.Add(row);
@@ -326,7 +326,8 @@ public sealed partial class EditorWindow
         return footer;
     }
 
-    private async Task StartExport()
+    /// <summary><paramref name="fromSettings"/>: started from the export settings, which come back if the save dialog is cancelled.</summary>
+    private async Task StartExport(bool fromSettings)
     {
         var gif = exportSettings.Format == ExportFormat.Gif;
         var extension = gif ? ".gif" : ".mp4";
@@ -338,7 +339,7 @@ public sealed partial class EditorWindow
             return;
         }
 
-        await RunFileExport(gif, extension);
+        await RunFileExport(gif, extension, fromSettings);
     }
 
     /// <summary>
@@ -346,7 +347,7 @@ public sealed partial class EditorWindow
     /// short export is often done by the time the user picks a folder. Cancelling the dialog stops the encode and
     /// deletes what it wrote; picking a path moves the files there once the encode finishes (spec/06 ADR-119).
     /// </summary>
-    private async Task RunFileExport(bool gif, string extension)
+    private async Task RunFileExport(bool gif, string extension, bool fromSettings)
     {
         if (session.IsExportRunning)
         {
@@ -369,15 +370,13 @@ public sealed partial class EditorWindow
         var settings = CopySettings(exportSettings.Mp4Codec);
         CrashLog.Note($"export started ({settings.Format}, {settings.ResolutionHeight}p, {settings.Fps} fps, file)");
         var encoding = Encode(new ProjectExporter(CurrentExportSource()), settings, artifacts.PrimaryPath, showShare, cancel.Token);
-        var dialogCancelled = false;
+        var settingsBack = false;
         try
         {
             if (await PickExportDestination(gif, extension) is not { } destination)
             {
                 CrashLog.Note("export: save dialog cancelled, discarding the export");
-                dialogCancelled = true;
-                cancel.Cancel();
-                await encoding.ContinueWith(_ => { }, TaskScheduler.Default);
+                settingsBack = fromSettings;
                 return;
             }
 
@@ -403,10 +402,18 @@ public sealed partial class EditorWindow
         }
         finally
         {
+            // Whatever ended this (a cancelled dialog, a failed move, an exception none of the above catch), the encode
+            // must not go on writing with no card on screen.
+            if (!encoding.IsCompleted)
+            {
+                cancel.Cancel();
+                await encoding.ContinueWith(_ => { }, TaskScheduler.Default);
+            }
+
             EndExportOverlay();
-            artifacts.Discard();
+            _ = artifacts.Discard();
             cancel.Dispose();
-            if (dialogCancelled && !closed)
+            if (settingsBack && !closed)
             {
                 // The export settings come back, as before the export started.
                 ShowExportOverlay();
@@ -428,17 +435,17 @@ public sealed partial class EditorWindow
     {
         var both = settings.Format == ExportFormat.Mp4 && settings.Mp4Codec == Mp4CodecOption.Both;
         var passes = both ? 2 : 1;
-        var pass = 0;
-        var progress = new Progress<ExportProgress>(update => showShare((pass + update.Encoded / (double)Math.Max(1, update.Total)) / passes));
+        // One reporter per pass: updates reach the UI thread later, so a shared pass number would turn the last updates of
+        // the first pass into the second half.
+        Progress<ExportProgress> Pass(int pass) => new(update => showShare((pass + update.Encoded / (double)Math.Max(1, update.Total)) / passes));
         if (both)
         {
-            await exporter.RunAsync(filePath, CopySettings(settings, Mp4CodecOption.H264), progress, token);
-            pass = 1;
-            await exporter.RunAsync(ExportArtifacts.CompanionPath(filePath), CopySettings(settings, Mp4CodecOption.H265), progress, token);
+            await exporter.RunAsync(filePath, CopySettings(settings, Mp4CodecOption.H264), Pass(0), token);
+            await exporter.RunAsync(ExportArtifacts.CompanionPath(filePath), CopySettings(settings, Mp4CodecOption.H265), Pass(1), token);
         }
         else
         {
-            await exporter.RunAsync(filePath, settings, progress, token);
+            await exporter.RunAsync(filePath, settings, Pass(0), token);
         }
     }
 
@@ -582,7 +589,20 @@ public sealed partial class EditorWindow
         }
 
         exportToClipboard = action == "clipboard";
-        Root.Loaded += (_, _) => _ = StartExport();
+        // An editor that is already open has had its Loaded event: start on the next turn instead of waiting for it.
+        if (Root.IsLoaded)
+        {
+            DispatcherQueue.TryEnqueue(() => _ = StartExport(fromSettings: false));
+            return;
+        }
+
+        void Start(object sender, RoutedEventArgs e)
+        {
+            Root.Loaded -= Start;
+            _ = StartExport(fromSettings: false);
+        }
+
+        Root.Loaded += Start;
     }
 
     // MARK: Still frame

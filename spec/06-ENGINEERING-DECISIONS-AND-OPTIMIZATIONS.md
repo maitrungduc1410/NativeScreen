@@ -2107,6 +2107,12 @@ save panel at the same time, so a short export is often done by the time the use
 - **Windows.** The scratch folder is `%TEMP%\NativeScreen Export Artifacts\<GUID>\` (`ExportArtifacts` in
   `NativeScreen.Export`). `FileSavePicker` runs in a separate picker process, so the encode and its progress keep going
   on the UI thread while it is open. The move is `File.Move(overwrite: true)` on a worker thread, which renames on the
-  same drive and copies across drives. Leftovers are deleted at launch only by the instance that owns the app (the
-  single-instance mutex), so a second instance can never delete a running export. Cancelling the dialog brings the
-  export settings back.
+  same drive and copies across drives. A missing primary file is an error, never a silent "Exported".
+- **Windows leftovers.** The Store, installed and development copies of the app each have their own single-instance
+  lock but share `%TEMP%`, so the instance lock cannot tell a leftover from a running export. Each run folder holds
+  `in-use.lock` open with no sharing, and the launch cleanup (on a worker thread) deletes only folders whose lock it can
+  open. The scratch folder is also deleted on a worker thread when the export ends, since it can hold gigabytes.
+- **Windows cancel and failure.** Whatever ends the export (a cancelled dialog, a failed move, an unexpected exception),
+  the encode is cancelled and awaited before the overlay closes, so it never keeps writing with nothing on screen.
+  Cancelling the dialog brings the export settings back only when the export was started from them, not from the
+  After Recording action.
