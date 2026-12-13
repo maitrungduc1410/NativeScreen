@@ -1395,7 +1395,7 @@ internal sealed class McpToolbox
         string path;
         if (target == "clipboard")
         {
-            path = Path.Combine(Directory.CreateTempSubdirectory("ns-clipboard-").FullName, cleanName + extension);
+            path = Path.Combine(ScratchFolders.NewClipboardFolder(), cleanName + extension);
         }
         else if (args.String("outputPath") is { } output)
         {
@@ -1471,6 +1471,7 @@ internal sealed class McpToolbox
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
             package.SetStorageItems((Windows.Storage.IStorageItem[])[await Windows.Storage.StorageFile.GetFileFromPathAsync(path)]);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            ScratchFolders.PlacedOnClipboard(path);
         }
 
         editor.McpToast("Export finished");

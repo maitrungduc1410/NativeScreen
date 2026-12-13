@@ -99,6 +99,7 @@ public sealed class ProjectExporter(ExportSource source)
             ? null
             : new VideoFileWriter(path, width, height, settings.Fps, bitrate, settings.Mp4Codec == Mp4CodecOption.H265, fragmented: false, audio is null ? null : AudioMixer.OutputFormat);
         var gif = settings.Format == ExportFormat.Gif ? new GifFileWriter(path, width, height, !settings.GifDisableLoop) : null;
+        using var reader = gif is null ? null : new TextureReader(compositor.Device, width, height);
         var nv12 = new byte[width * height * 3 / 2];
         using var converter = writer is null ? null : new GpuNv12Converter(compositor.Device, compositor.Context, width, height);
         try
@@ -130,7 +131,7 @@ public sealed class ProjectExporter(ExportSource source)
                     height);
                 if (gif is not null)
                 {
-                    gif.WriteFrame(ImageTexture.ReadBack(compositor.Device, compositor.Context, layer.Texture, width, height), frameMs);
+                    gif.WriteFrame(reader!.Read(compositor.Context, layer.Texture), GifFileWriter.DelayCentiseconds(index, settings.Fps));
                 }
                 else
                 {

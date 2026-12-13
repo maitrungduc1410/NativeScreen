@@ -883,15 +883,24 @@ internal sealed class EditorTools(Window window, EditorSession session, EditorSo
         using var input = await reference.OpenReadAsync();
         var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(input);
         using var bitmap = await decoder.GetSoftwareBitmapAsync();
-        var temporary = Path.Combine(Directory.CreateTempSubdirectory("ns-paste-").FullName, "pasted.png");
-        using (var output = File.Create(temporary))
+        var directory = ScratchFolders.New("paste-");
+        try
         {
-            var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, System.IO.WindowsRuntimeStreamExtensions.AsRandomAccessStream(output));
-            encoder.SetSoftwareBitmap(Windows.Graphics.Imaging.SoftwareBitmap.Convert(bitmap, Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied));
-            await encoder.FlushAsync();
-        }
+            var temporary = Path.Combine(directory, "pasted.png");
+            using (var output = File.Create(temporary))
+            {
+                var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, System.IO.WindowsRuntimeStreamExtensions.AsRandomAccessStream(output));
+                encoder.SetSoftwareBitmap(Windows.Graphics.Imaging.SoftwareBitmap.Convert(bitmap, Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied));
+                await encoder.FlushAsync();
+            }
 
-        SetBackgroundImage(temporary);
+            // Copied into the package's assets, so the scratch file can go.
+            SetBackgroundImage(temporary);
+        }
+        finally
+        {
+            ScratchFolders.Delete(directory);
+        }
     }
 
 

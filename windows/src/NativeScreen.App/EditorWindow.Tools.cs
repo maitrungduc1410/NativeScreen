@@ -911,7 +911,7 @@ public sealed partial class EditorWindow
 
     private async Task QuickExportToClipboard()
     {
-        var directory = Directory.CreateTempSubdirectory("ns-clipboard-").FullName;
+        var directory = ScratchFolders.NewClipboardFolder();
         var path = Path.Combine(directory, session.Document.Name + ".mp4");
         await RunExport(path, Path.GetFileName(path), toClipboard: true);
     }

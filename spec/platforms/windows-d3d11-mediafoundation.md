@@ -136,8 +136,10 @@ Pipeline: decode (same reader setup, sequential) → compose into an offscreen `
   music, fades), encode AAC 48 kHz stereo through the same sink writer.
 - **Back-pressure:** bounded queues between stages (max ~8 frames). Memory must stay flat for any duration.
 - **Progress:** encoded frames / total frames (not submitted frames), so progress moves evenly.
-- **GIF:** WIC GIF encoder, palette per frame or global (match macOS frame rates and sizes in `allowedFPSModes`,
-  `allResolutionHeights`). Stream frames; never hold the whole animation in memory.
+- **GIF:** `GifFileWriter` writes the file itself and uses WIC only to encode each changed rectangle with its own
+  palette (match macOS frame rates and sizes in `allowedFPSModes`, `allResolutionHeights`). Stream frames; never hold
+  the whole animation in memory. Do not set delays through WIC's frame metadata: it writes no Graphic Control Extension
+  (`spec/06` ADR-120).
 - **ProRes:** not available natively on Windows. Hide the option (or offer HEVC 10-bit as the high-quality format).
 - **Cancel:** stop immediately, finalize nothing, delete the partial file.
 

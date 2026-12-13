@@ -69,10 +69,15 @@ public partial class App : Application
         }
 
         // Scratch folders of exports to file that a crash left behind, off the UI thread: they can hold gigabytes. Folders
-        // another copy of the app is still writing are locked and kept (spec/06 ADR-119).
+        // another copy of the app is still writing are locked and kept (spec/06 ADR-119). Clipboard and other scratch files
+        // of earlier runs go too (spec/06 ADR-120).
         if (owner)
         {
-            _ = Task.Run(() => NativeScreen.Export.ExportArtifacts.RemoveLeftovers());
+            _ = Task.Run(() =>
+            {
+                NativeScreen.Export.ExportArtifacts.RemoveLeftovers();
+                ScratchFolders.RemoveLeftovers();
+            });
         }
 
         // NS_LANGUAGE overrides the setting for one run, for checking a layout in another language.

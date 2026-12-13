@@ -1879,7 +1879,11 @@ internal sealed class TimelineView
 
             Follow();
             block.SizeChanged += (_, _) => Follow();
-            block.LayoutUpdated += (_, _) => Follow();
+            // Not LayoutUpdated: that event fires for any layout on the thread and is held outside the window's tree, so a
+            // closed editor with a selected block stayed in memory (spec/06 ADR-48). A drag moves the block by Canvas.Left/Top.
+            block.RegisterPropertyChangedCallback(Canvas.LeftProperty, (_, _) => Follow());
+            block.RegisterPropertyChangedCallback(Canvas.TopProperty, (_, _) => Follow());
+            block.RegisterPropertyChangedCallback(FrameworkElement.WidthProperty, (_, _) => Follow());
         }
         var row = blockRows.IndexOf(y);
         if (row < 0)

@@ -333,7 +333,7 @@ public sealed partial class EditorWindow
         var extension = gif ? ".gif" : ".mp4";
         if (exportToClipboard)
         {
-            var directory = Directory.CreateTempSubdirectory("ns-clipboard-").FullName;
+            var directory = ScratchFolders.NewClipboardFolder();
             var temporary = Path.Combine(directory, session.Document.Name + extension);
             await RunExport(temporary, Path.GetFileName(temporary), toClipboard: true);
             return;
@@ -458,6 +458,7 @@ public sealed partial class EditorWindow
 
         var cancel = new CancellationTokenSource();
         var showShare = BeginExportOverlay(cancel);
+        var placed = false;
         CrashLog.Note($"export started ({exportSettings.Format}, {exportSettings.ResolutionHeight}p, {exportSettings.Fps} fps)");
         try
         {
@@ -468,6 +469,8 @@ public sealed partial class EditorWindow
                 var package = new DataPackage();
                 package.SetStorageItems(new[] { await StorageFile.GetFileFromPathAsync(filePath) });
                 Clipboard.SetContent(package);
+                placed = true;
+                ScratchFolders.PlacedOnClipboard(filePath);
                 ShowToast("Video copied to clipboard");
             }
             else
@@ -493,6 +496,12 @@ public sealed partial class EditorWindow
         {
             EndExportOverlay();
             cancel.Dispose();
+            if (toClipboard && !placed)
+            {
+                // A stopped or failed copy leaves nothing behind; the clipboard still holds what it held.
+                var folder = Path.GetDirectoryName(filePath);
+                _ = Task.Run(() => ScratchFolders.Delete(folder));
+            }
         }
     }
 
@@ -718,22 +727,31 @@ public sealed partial class EditorWindow
 
     private async Task LoadStillPreview(Image image, ProgressRing loading, double sourceMs)
     {
-        var directory = Directory.CreateTempSubdirectory("ns-still-").FullName;
+        var directory = ScratchFolders.New("still-");
         var path = Path.Combine(directory, "preview.png");
         try
         {
             await new ProjectExporter(CurrentExportSource()).ExportStillAsync(path, sourceMs, 900, false);
+            // Read into memory, so the file can go at once (spec/06 ADR-120).
+            var bytes = await File.ReadAllBytesAsync(path);
+            var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(bytes));
+            stream.Seek(0);
             var bitmap = new BitmapImage();
             // The spinner goes once the picture is decoded, so the well is never empty in between.
             bitmap.ImageOpened += (_, _) => StopLoading(loading);
             bitmap.ImageFailed += (_, _) => StopLoading(loading);
-            bitmap.UriSource = new Uri(path);
             image.Source = bitmap;
+            await bitmap.SetSourceAsync(stream);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SharpGen.Runtime.SharpGenException)
         {
             StopLoading(loading);
             ShowToast(Loc.F("Could not render the preview: %@", exception.Message));
+        }
+        finally
+        {
+            _ = Task.Run(() => ScratchFolders.Delete(directory));
         }
     }
 

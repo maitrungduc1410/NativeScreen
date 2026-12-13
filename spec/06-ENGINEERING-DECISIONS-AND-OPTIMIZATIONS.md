@@ -483,7 +483,7 @@ full frame, which the regenerated fixtures now allow.
 ### Notes
 - NV12 chroma starts two thirds into the decoder's buffer, not at `stride * height`: decoders pad rows to the macroblock
   height and the media type does not report it.
-- WIC's metadata API rejects the byte vectors of the GIF `NETSCAPE2.0` extension, so the loop block is added to the finished file.
+- WIC's metadata API rejects the byte vectors of the GIF `NETSCAPE2.0` extension, and wrote no frame delays either, so `GifFileWriter` writes the GIF container itself (ADR-120).
 - A fragmented clip reading back late was first seen here as a test host oddity. ADR-22 has the real cause.
 
 ---
@@ -1021,6 +1021,8 @@ After the fix, closing leaves no preview objects, and memory after close stays a
   - **Fix.** The editor's window handlers are named methods that remove themselves in `WindowClosed`, and `AppTheme` uses a static handler. The close also stops and unhooks the editor's timers, stops the music preview, disposes click sounds and detaches the session's events.
   - **Rule.** Never subscribe to a `Window`'s events with a lambda that captures the window (or anything holding it), unless you remove it on close.
   - **Result:** 97 to 115 MB after close over 8 open and close cycles, flat, with no editor object alive and 3.3 MB managed.
+  - **Two editors open.** Closing one while another stays open must also free it; with only one editor the problem stays hidden, because closing the last editor frees everything. A selected timeline block kept its editor alive (about 200 MB) until the last editor closed: the selection outline followed the block through `LayoutUpdated`, which fires for any layout on the UI thread and is held outside the window's tree. It now follows `Canvas.Left`, `Canvas.Top` and `Width` through `RegisterPropertyChangedCallback`, and `SizeChanged`. **Rule:** never subscribe to `LayoutUpdated` from a long-lived view; use the element's own property callbacks or `SizeChanged`.
+  - **Held until the pointer moves.** XAML can keep the element that was under the pointer in a closed window, so the last closed editor stays in memory until the pointer moves onto another element of an open window. Moving it frees the editor, with no click needed. A heap dump shows no managed root, only the wrappers that native code holds. It is never more than one editor: closing another releases the earlier one. Frames drawn after the close, hiding the window first, setting the cursor to where it already is, and moving it 1 px all failed to release it, so the app does not try. It only looked like a mask problem because the mask projects were measured with the pointer left still. With `NS_MEMORY_STATS`, move the pointer over the editor that stays open before reading the line, or the last closed editor counts as alive.
   - **Open-time memory.** With a project open, private bytes are about 580 MB, and the working set is 300 MB. Opening the Media Foundation source reader with hardware decode takes about 265 MB, and decoding the first frames about 210 MB, 50 MB of which is the 6-frame NV12 ring. Software decode was no smaller (working set 490 MB). This is per open editor and is returned on close.
 
 Deleting a project used to trash the package, then close the window, and the close-time autosave recreated the folder with only `project.json`. `ProjectWorkspaceStore.trashProject` now marks the session deleted (`saveNow` does nothing after that, and a pending autosave is cancelled) and removes it from Recent Projects. `Don't Save` also clears the undo and redo stacks, so `⌘Z` cannot bring back discarded edits.
@@ -2124,6 +2126,44 @@ save panel at the same time, so a short export is often done by the time the use
 - **Windows.** The scratch folder is `%TEMP%\NativeScreen Export Artifacts\<GUID>\` (`ExportArtifacts` in
   `NativeScreen.Export`). `FileSavePicker` runs in a separate picker process, so the encode and its progress keep going
   on the UI thread while it is open. The move is `File.Move(overwrite: true)` on a worker thread, which renames on the
-  same drive and copies across drives. Leftovers are deleted at launch only by the instance that owns the app (the
-  single-instance mutex), so a second instance can never delete a running export. Cancelling the dialog brings the
-  export settings back.
+  same drive and copies across drives. A missing primary file is an error, never a silent "Exported".
+- **Windows leftovers.** The Store, installed and development copies of the app each have their own single-instance
+  lock but share `%TEMP%`, so the instance lock cannot tell a leftover from a running export. Each run folder holds
+  `in-use.lock` open with no sharing, and the launch cleanup (on a worker thread) deletes only folders whose lock it can
+  open. The scratch folder is also deleted on a worker thread when the export ends, since it can hold gigabytes.
+- **Windows cancel and failure.** Whatever ends the export (a cancelled dialog, a failed move, an unexpected exception),
+  the encode is cancelled and awaited before the overlay closes, so it never keeps writing with nothing on screen.
+  Cancelling the dialog brings the export settings back only when the export was started from them, not from the
+  After Recording action.
+
+## 120. ADR-120: Windows Writes GIFs Itself, and Removes Its Scratch Files
+
+**GIF.** `GifFileWriter` let WIC write the whole file and set each frame's delay through the frame's metadata writer. WIC
+wrote no Graphic Control Extension at all: a 21.2 s, 15 fps, 720p export had 319 frames and no delays, so browsers
+played it at 10 fps (32 s) and some players as fast as they could. Every frame was also stored whole, at 77.8 MB.
+
+- **Port of ADR-68.** The writer now writes the file itself, as `StreamingGIFWriter` does on macOS: the header and
+  `NETSCAPE2.0` block, then for each frame a Graphic Control Extension (delay, disposal "keep previous") and the image.
+  WIC only encodes the changed rectangle of each frame as a one-picture GIF in memory, and its palette and LZW data are
+  copied out. An identical frame extends the delay of the one before.
+- **Delays** come from `GifFileWriter.DelayCentiseconds(index, fps)`, rounded from the running total: 15 fps alternates
+  7, 7, 6, and 30 fps alternates 3 and 4.
+- **Result** on the same clip: 318 frames, 21.27 s, 35.8 MB (was 77.8 MB). The patch is 58% of the frame on average,
+  because that project zooms and moves its camera most of the time. The size estimate (`ExportEstimator`, shared with
+  macOS and its fixtures) still says 4.4 to 20 MB. Re-fit it on both platforms together, never on Windows alone.
+- **Readback.** The export reads frames back with one `TextureReader` (one staging texture and one buffer) instead of a
+  new texture and a new 3.7 to 8.3 MB array per frame.
+
+**Scratch files.** An export to the clipboard, a pasted background image and the still shown in the export frame dialog
+each went to a new folder in `%TEMP%` (`ns-clipboard-*`, `ns-paste-*`, `ns-still-*`) that nothing removed, so every
+export to the clipboard left its full video behind.
+
+- They now live under `%TEMP%\NativeScreen Scratch\` (`ScratchFolders` in the app).
+- **Clipboard.** The clipboard holds one item, so once a new export is on it the earlier clipboard folders are deleted.
+  A stopped or failed export deletes its own folder.
+- **Paste and still.** The pasted image is deleted once it is copied into the package's `assets/`. The still is read into
+  memory for the preview and deleted at once.
+- **At launch,** the first instance deletes everything there except the newest clipboard folder, which may still be what
+  the clipboard holds, and the old `ns-*` folders in `%TEMP%`.
+- **macOS** keeps every clipboard export in `Clipboard Exports` for `Show previous clipboard exports`. Windows has no such
+  menu item; if it gets one, clipboard exports need a lasting folder like the one on macOS.
