@@ -145,8 +145,6 @@ public final class MCPServer {
 
     // MARK: - JSON-RPC
 
-    nonisolated static let supportedProtocolVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
-
     private func handle(_ message: [String: Any], from connection: MCPConnection) {
         let method = message["method"] as? String
         let id = message["id"]
@@ -157,8 +155,6 @@ public final class MCPServer {
 
         switch method {
         case "initialize":
-            let requested = params["protocolVersion"] as? String ?? Self.supportedProtocolVersions[0]
-            let version = Self.supportedProtocolVersions.contains(requested) ? requested : Self.supportedProtocolVersions[0]
             if let info = params["clientInfo"] as? [String: Any], let name = info["name"] as? String {
                 connection.clientName = name
             } else {
@@ -169,12 +165,9 @@ public final class MCPServer {
             if wasEmpty {
                 ProjectWorkspaceStore.shared.activeSession?.showToast("AI agent connected")
             }
-            connection.reply(id: id, result: [
-                "protocolVersion": version,
-                "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": "nativescreen", "title": "Native Screen", "version": Self.appVersion],
-                "instructions": tools.instructions,
-            ])
+            connection.reply(id: id, result: MCPHandshake.initializeResult(
+                params: params, instructions: tools.instructions, version: Self.appVersion
+            ))
         case "notifications/initialized", "notifications/roots/list_changed":
             break
         case "ping":

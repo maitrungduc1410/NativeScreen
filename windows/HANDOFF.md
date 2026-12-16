@@ -27,6 +27,15 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-16, ADR-121: The MCP bridge opens the app only for a tool call (Windows done, macOS done)
+
+### Writer (macOS)
+- **Scope:** the macOS side of what Windows already does (`89a018f`). `MCP/MCPHandshake.swift` is the Swift twin of `Core/Mcp/McpHandshake.cs`: same answers, same replay id `nativescreen-bridge-initialize`, same tool failure. `MCPStdioBridge` answers until the first `tools/call`, then connects (or opens the app with `open -g` and waits 20 s), replays `initialize`, and copies line by line, dropping the replay's answer. `MCPToolbox` and `MCPServer` now take the tool file and the `initialize` result from `MCPHandshake`.
+- **Built on macOS:** `NativeScreen` and `NativeScreen AppStore` (Debug). The App Store build has no bridge, it only compiles `MCPHandshake`.
+- **Checked:** scripted stdio client, Debug build in its own home folder: handshake, 28 tools, ping and an unknown method from the bridge with no app process; after opening the app, `get_status` in 0.06 s, ids 0 to 5 once each, the replayed answer never reached the client. Numbers are in ADR-121.
+- **Open path:** with no app running, the first `get_status` opened the app with `open -g` and returned in 0.75 s; with the app's server off, the call got the `isError` result after 20 s and the bridge kept answering.
+- **Windows:** nothing to do.
+
 ## 2026-12-13, Export to file: save panel keys, sheet window, startup disk full, stale runs (macOS done, Windows done)
 
 ### Writer (macOS)

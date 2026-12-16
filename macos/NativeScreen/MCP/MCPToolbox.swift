@@ -14,33 +14,7 @@ final class MCPToolbox {
     private var activeExports: [String: (project: String, progress: Double)] = [:]
 
     init() {
-        guard let url = Bundle.main.url(forResource: "MCPTools", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
-            instructions = ""
-            definitions = []
-            return
-        }
-        instructions = root["instructions"] as? String ?? ""
-        let shared = root["definitions"] as? [String: Any] ?? [:]
-        let tools = root["tools"] as? [[String: Any]] ?? []
-        // Clients do not resolve `$ref` across files, so shared definitions are inlined here.
-        definitions = tools.map { Self.inlineRefs($0, definitions: shared) as? [String: Any] ?? $0 }
-    }
-
-    private static func inlineRefs(_ value: Any, definitions: [String: Any]) -> Any {
-        if let object = value as? [String: Any] {
-            if let ref = object["$ref"] as? String, ref.hasPrefix("#/definitions/"),
-               let resolved = definitions[String(ref.dropFirst("#/definitions/".count))] {
-                return resolved
-            }
-            return object.mapValues { inlineRefs($0, definitions: definitions) }
-        }
-        if let array = value as? [Any] {
-            return array.map { inlineRefs($0, definitions: definitions) }
-        }
-        return value
+        (instructions, definitions) = MCPHandshake.loadTools()
     }
 
     // MARK: - Dispatch
