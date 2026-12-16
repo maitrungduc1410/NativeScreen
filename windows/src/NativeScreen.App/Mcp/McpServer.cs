@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Dispatching;
+using NativeScreen.Core;
 
 namespace NativeScreen.App;
 
@@ -13,8 +14,6 @@ namespace NativeScreen.App;
 /// </summary>
 internal sealed class McpServer
 {
-    public static readonly string[] SupportedProtocolVersions = ["2025-06-18", "2025-03-26", "2024-11-05"];
-
     private readonly List<McpConnection> connections = [];
     private DispatcherQueue? ui;
     private CancellationTokenSource? listening;
@@ -166,8 +165,6 @@ internal sealed class McpServer
         switch (method)
         {
             case "initialize":
-                var requested = parameters["protocolVersion"]?.GetValue<string>();
-                var version = requested is not null && SupportedProtocolVersions.Contains(requested) ? requested : SupportedProtocolVersions[0];
                 var wasEmpty = ConnectedClients.Count == 0;
                 connection.ClientName = parameters["clientInfo"]?["name"]?.GetValue<string>() ?? "MCP client";
                 Changed?.Invoke();
@@ -176,13 +173,7 @@ internal sealed class McpServer
                     Projects.Active?.McpToast("AI agent connected");
                 }
 
-                connection.Reply(id, new JsonObject
-                {
-                    ["protocolVersion"] = version,
-                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
-                    ["serverInfo"] = new JsonObject { ["name"] = "nativescreen", ["title"] = "Native Screen", ["version"] = AppVersion },
-                    ["instructions"] = Toolbox.Instructions
-                });
+                connection.Reply(id, McpHandshake.InitializeResult(parameters, Toolbox.Instructions, AppVersion));
                 break;
             case "notifications/initialized" or "notifications/roots/list_changed":
                 break;

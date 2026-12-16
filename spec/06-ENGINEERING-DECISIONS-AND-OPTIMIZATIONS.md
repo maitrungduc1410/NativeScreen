@@ -1115,7 +1115,7 @@ AI agents (Claude Code, Claude Desktop, Codex, Cursor, VS Code and any other Mod
 - **Checked:** with a scripted client over the bridge: launch on demand, every read tool, update and patch errors, add, update, split, delete, undo and redo, overlap refusal, `render_frame` (image checked), `export_frame`, `export_video` with 17 progress notifications, an area recording with pause, resume and stop, a cancelled countdown, and the bridge's answer when the setting is off. Then a real Claude Code session (`claude -p --mcp-config`, the bridge starting the app) was asked to style a project, add a zoom, check a rendered frame and export: it used 10 tool calls with no failures, and the exported MP4 (1280×720, 30 fps, 7.6 s) shows the gradient, rounded corners and the 2x zoom. Codex has not been tried.
 - **Windows** (`App/Mcp/`, `Core/Mcp/McpDocument.cs`):
   - **Transport.** The server is a named pipe, `NativeScreen.MCP.<user SID>`, created with `PipeOptions.CurrentUserOnly`. A wait for a client is an overlapped pipe wait: 0.00% CPU while listening.
-  - **Bridge.** `NativeScreen.App.exe --mcp` is handled in `Program.Main` (the XAML-generated `Main` is turned off with `DISABLE_XAML_GENERATED_MAIN`) before WinUI starts. The app is a GUI-subsystem executable, and it still gets the client's redirected stdin and stdout, so no separate console helper is needed. When the bridge starts the app, it goes through `ShellExecute`. Started directly, the app inherited the bridge's stdout and kept it open, so the client never saw the bridge exit.
+  - **Bridge.** `NativeScreen.App.exe --mcp` is handled in `Program.Main` (the XAML-generated `Main` is turned off with `DISABLE_XAML_GENERATED_MAIN`) before WinUI starts. The app is a GUI-subsystem executable, and it still gets the client's redirected stdin and stdout, so no separate console helper is needed. When the bridge starts the app, it goes through `ShellExecute`. Started directly, the app inherited the bridge's stdout and kept it open, so the client never saw the bridge exit. The bridge starts the app only for a tool call (ADR-121).
   - **Tools.** The same `MCPTools.json` is linked into the app as content. The dispatch is written by hand, like on macOS. Patches are checked by reading the document back with enums limited to their names: the file reader also takes numbers, and `aspectRatioPreset: 7` would otherwise be stored.
   - **Undo.** `EditorSession.StartNewUndoStep` and `ReplaceDocument` give each call its own undo step.
   - **Frames.** `render_frame` renders through the export path (`ProjectExporter.ExportStillAsync`).
@@ -2181,3 +2181,29 @@ export to the clipboard left its full video behind.
   the clipboard holds, and the old `ns-*` folders in `%TEMP%`.
 - **macOS** keeps every clipboard export in `Clipboard Exports` for `Show previous clipboard exports`. Windows has no such
   menu item; if it gets one, clipboard exports need a lasting folder like the one on macOS.
+
+## 121. ADR-121: The MCP Bridge Starts the App Only for a Tool Call
+
+MCP clients start every configured stdio server when a session opens, only to read the handshake and the tool list. The
+bridge (ADR-52) started the app as soon as it ran, and an app launch shows the recording bar. A user who had added the
+app to a coding agent saw the bar after signing in and again after every new agent session, even right after quitting
+the app from the tray.
+
+- **Windows** (`McpBridge`, `Core/Mcp/McpHandshake.cs`): when the app's pipe is not there, the bridge answers
+  `initialize`, `notifications/initialized`, `ping`, `tools/list`, `resources/list` and `prompts/list` itself, from the
+  `MCPTools.json` next to the exe, with the same `initialize` result as the server (`McpHandshake.InitializeResult`).
+  Other methods get "Method not found", as from the app.
+- **At the first `tools/call`** (or a batch) it connects again, in case the app was started meanwhile, and otherwise
+  starts the app and waits up to 20 s. Then it sends the app the client's `initialize` under the id
+  `nativescreen-bridge-initialize` (so the app shows the client and its first-connection toast), then
+  `notifications/initialized` if the client sent it, then the call. From there it copies line by line, dropping the
+  app's answer with that id; the client never sees it.
+- **If the app does not start,** that call gets a tool result with `isError` and the same sentence as before, and the
+  bridge stays in this mode, so the next call tries again.
+- **Unchanged:** with the app running the bridge connects at once and copies everything, and with `Settings > AI Agents`
+  off it still answers the first request with the error and starts nothing.
+- **Checked** with a scripted stdio client and the sandboxed app: `initialize` (1 s, most of it the 300 ms pipe check
+  and reading the tool file), `tools/list` (28 tools), `ping`, then 4 s with no app process. `get_status` started the
+  app and returned in 1.8 s, the next `tools/list` came from the app, ids 0 to 4 arrived once each and the replayed
+  answer never reached the client. A second client while the app ran went straight through.
+- **macOS** still opens the app (in the background, `open -g`) when the bridge starts. It should get the same change.

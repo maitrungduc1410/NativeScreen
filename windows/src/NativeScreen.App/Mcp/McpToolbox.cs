@@ -15,10 +15,13 @@ internal sealed class McpToolbox
 {
     private readonly Dictionary<string, (string Project, double Progress)> exports = [];
 
-    public McpToolbox()
+    public McpToolbox() => (Instructions, Definitions) = LoadTools();
+
+    /// <summary>The instructions and tool list from MCPTools.json next to the exe; the bridge reads them too.</summary>
+    public static (string Instructions, JsonArray Tools) LoadTools()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Mcp", "MCPTools.json");
-        (Instructions, Definitions) = File.Exists(path) ? McpDocument.LoadTools(File.ReadAllText(path)) : ("", []);
+        return File.Exists(path) ? McpDocument.LoadTools(File.ReadAllText(path)) : ("", []);
     }
 
     public string Instructions { get; }
