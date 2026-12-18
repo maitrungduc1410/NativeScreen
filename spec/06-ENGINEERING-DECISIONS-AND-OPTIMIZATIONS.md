@@ -2219,3 +2219,44 @@ the app from the tray.
   home folder: the handshake and `tools/list` opened nothing for 3 s, the first `get_status` opened the app with `open -g`
   and returned in 0.75 s, and ids 0 to 4 arrived once each. With the app's own setting off (so its server never
   listens), that call returned the `isError` result after 20 s and the bridge went on answering `ping`.
+
+## 122. ADR-122: Editor Keys Belong to Their Own Window
+
+Each editor installs app-wide key monitors (play, split, nudge, ESC). With two editors open, a key typed in one window
+also reached the other editor's monitor, and while an export ran that editor swallowed every key, so ⌘\` could not
+switch to the other editor until the export ended.
+
+- **macOS** (`ProjectEditorWindowView`): the key and modifier monitors first check that the event's window is this
+  editor's window, or a sheet or child window of it (`isForThisEditor`). Other windows' keys pass through untouched.
+- **During an export** (to file or from an agent) the editor still blocks editing keys and ESC still stops the export,
+  but shortcuts that only move between, hide, close or open windows pass: ⌘\` (key code 50 on every layout), ⌘W, ⌘M,
+  ⌘H, ⌘Q and ⌘,.
+- **Undo and Redo** in the Edit menu are disabled during an export, like Cut, Paste and Delete, so a menu click can no
+  longer change the project mid-export.
+- **Segment edge hover** (`TimelineInteractiveSegmentView`, `ShortcutTimelineSegmentView`): the resize cursor is chosen
+  from the pointer in `timelineContentSpace` minus the track inset and the segment's offset, the same space drags use.
+  The old code read a local point and guessed whether it needed the offset, which misread the trailing edge as the
+  middle whenever the segment started before its own width (any segment near the start of the timeline).
+- **Checked** in a Debug build with two editors: during an export of one, ⌘\` brought the other to the front and Space
+  played it; the export finished normally. Every segment kind uses one of these two views (clip, zoom, mask,
+  annotation, caption, camera layout and voiceover the first, shortcuts the second). Hovering both ends and the middle
+  of a clip, zoom, mask (two tracks), voiceover (two segments) and shortcut segment reported an edge at each end and none
+  in the middle.
+- **Cursor inspector:** `Hide cursor` now stays in place while the settings above and below it fade away or back
+  (0.25 s, none with Reduce Motion), instead of the panel swapping to a single row.
+
+## 123. ADR-123: Pasted Masks Take a Free Track, Missing Recent Projects Leave the List, Inset Is Border
+
+- **Mask paste** (`ProjectSession.pasteFromClipboard`): a pasted mask always went onto the first mask track at the
+  playhead, on top of whatever mask was there. It now goes through `insertMaskOnFreeTrack`, the same rule as adding a
+  mask: the first track where it overlaps nothing, otherwise a new track. Its keyframes move with it to the new time;
+  before, a moving mask kept its motion at the copied mask's old time. Checked: copying a mask from `Masks 2` and pasting
+  at 1.7 s over masks on both tracks created `Masks 3` with the keyframe at 1.7 s.
+- **Recent projects** (`ProjectWorkspaceStore.openRecentProject`): `File > Open recent`, the recording bar's projects
+  menu, the menu bar extra and the start window all open through it. When the package is gone it shows "Project not
+  found" (the project may have been moved, renamed or deleted) and removes it from the list; before, the click did
+  nothing. Checked by deleting a project while the app ran and opening it from `File > Open recent`.
+- **The Inset switch is called Border** ("Add a thin border around the screen."). Users saw the faint line around the
+  screen and did not connect it to "Inset", which is on in the default look. Only the label changed: the project field
+  is still `frameStyle.inset`. The old keys `Inset` and `Add inset around the screen.` stay in the catalog until
+  Windows uses the new ones.

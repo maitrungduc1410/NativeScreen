@@ -631,6 +631,25 @@ public final class ProjectWorkspaceStore: NSObject, NSWindowDelegate {
         openOrFocusProject(at: url)
     }
 
+    /// Opens a project picked from a recent-projects list (File menu, the recording bar, the app menu, the start window).
+    /// When its package is gone, says so and drops it from the list instead of failing silently.
+    @discardableResult
+    public func openRecentProject(at url: URL) -> ProjectSession? {
+        let standardized = url.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: standardized.path) else {
+            recentProjectURLs.removeAll { $0.standardizedFileURL == standardized }
+            UserDefaults.standard.set(recentProjectURLs.map(\.path), forKey: recentsDefaultsKey)
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "Project not found")
+            alert.informativeText = String(localized: "The project “\(standardized.deletingPathExtension().lastPathComponent)” may have been moved, renamed or deleted. It was removed from recent projects.")
+            alert.runModal()
+            return nil
+        }
+        return openOrFocusProject(at: standardized)
+    }
+
     public func clearRecentProjects() {
         recentProjectURLs.removeAll()
         UserDefaults.standard.set([String](), forKey: recentsDefaultsKey)

@@ -27,6 +27,23 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-18, ADR-123: Pasted masks take a free track, missing recent projects leave the list, Inset is Border (macOS done, Windows to check)
+
+### Writer (macOS)
+- **Scope:** `pasteFromClipboard` puts a pasted mask on the first mask track where it overlaps nothing (or a new track) through the new `insertMaskOnFreeTrack`, which add-mask now uses too, and shifts its keyframes to the paste time. `openRecentProject` is used by every recent-projects list: a missing package shows "Project not found" and is removed from the list. Two new strings in 15 languages.
+- **Built on macOS:** `NativeScreen` (Debug) and `NativeScreen AppStore`.
+- **Checked:** paste over two occupied tracks created a third with the keyframe at the paste time; a project deleted while the app ran showed the alert and left `File > Open recent`.
+- **Renamed:** the `Inset` switch (Background tab) is now `Border`, description "Add a thin border around the screen." Both keys are in the catalog in 15 languages. Windows: switch `InspectorPanel.cs` line 301 to the new keys, then delete the old keys `Inset` and `Add inset around the screen.` from the catalog (nothing on macOS uses them). The project field is still `frameStyle.inset`.
+- **Windows, please check:** (1) copy a short mask, put the playhead over another mask on the first track and paste: does it land on top of it, and do its keyframes follow it? (2) open a recent project (start window, tray menu, File menu) whose folder was deleted while the app runs: is there a message, and does it leave the list?
+
+## 2026-12-17, ADR-122: Editor keys belong to their own window, segment edge hover, Hide cursor animation (macOS done, Windows to check)
+
+### Writer (macOS)
+- **Scope:** `ProjectEditorWindowView` key monitors now only handle keys typed in their own editor window (or its sheets), and during an export let window shortcuts through (⌘\`, ⌘W, ⌘M, ⌘H, ⌘Q, ⌘,). Undo and Redo are disabled in the menu during an export. Segment edge hover in `MultiTrackTimelineView` uses the same coordinate space as drags, which fixes the trailing resize cursor. In the Cursor inspector, `Hide cursor` stays in place and the other settings fade out and back in.
+- **Built on macOS:** `NativeScreen` (Debug) and `NativeScreen AppStore`.
+- **Checked:** two editors, one exporting: ⌘\` switched to the other and Space played it. Zoom segment near the start: edge hover at both ends. Hide cursor folds and unfolds.
+- **Windows, please check:** (1) with two editors open and one exporting, can you switch to the other (Alt+Tab, Ctrl+Tab or clicking it) and does a key typed there only act on that editor? (2) hover the trailing edge of a zoom segment that starts near 0 s: does the resize cursor show? (3) toggling Hide cursor: match the fade if the panel jumps. The faint line around the screen that users notice is the Inset (white, 18 to 22%, 1.5 px, on by default); nothing changed there.
+
 ## 2026-12-16, ADR-121: The MCP bridge opens the app only for a tool call (Windows done, macOS done)
 
 ### Writer (macOS)

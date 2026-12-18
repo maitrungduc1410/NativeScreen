@@ -2481,7 +2481,7 @@ public final class HUDNativeMenuPresenter: NSObject {
 
             for url in workspace.recentProjectURLs.prefix(8) {
                 menu.addItem(makeCommandItem(title: url.deletingPathExtension().lastPathComponent, symbol: "film") {
-                    _ = workspace.openOrFocusProject(at: url)
+                    _ = workspace.openRecentProject(at: url)
                 })
             }
         }

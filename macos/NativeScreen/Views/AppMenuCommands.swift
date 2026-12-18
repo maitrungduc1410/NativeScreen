@@ -29,7 +29,7 @@ struct AppMenuCommands: Commands {
             Menu("Open recent") {
                 ForEach(workspace.recentProjectURLs.prefix(15), id: \.path) { url in
                     Button(url.deletingPathExtension().lastPathComponent) {
-                        workspace.openOrFocusProject(at: url)
+                        workspace.openRecentProject(at: url)
                     }
                 }
                 if !workspace.recentProjectURLs.isEmpty {
@@ -89,10 +89,12 @@ struct AppMenuCommands: Commands {
                 if !Self.sendToTextResponder(Selector(("undo:"))) { session?.undo() }
             }
             .keyboardShortcut("z", modifiers: [.command])
+            .disabled(session?.isExportRunning == true)
             Button("Redo", systemImage: "arrow.uturn.forward") {
                 if !Self.sendToTextResponder(Selector(("redo:"))) { session?.redo() }
             }
             .keyboardShortcut("z", modifiers: [.command, .shift])
+            .disabled(session?.isExportRunning == true)
         }
 
         CommandGroup(replacing: .pasteboard) {

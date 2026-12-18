@@ -3262,14 +3262,13 @@ private struct TimelineInteractiveSegmentView: View {
             }
         )
         .contentShape(Rectangle().inset(by: -3.0))
-        .onContinuousHover(coordinateSpace: .local) { phase in
+        .onContinuousHover(coordinateSpace: .named("timelineContentSpace")) { phase in
             switch phase {
             case .active(let pt):
                 guard activeDragMode == nil && NSEvent.pressedMouseButtons == 0 else { return }
-                // Crucial: because `.offset(x: xOffset)` is applied AFTER `.onContinuousHover(coordinateSpace: .local)`,
-                // SwiftUI passes `pt.x` in the parent `ZStack` coordinate space (`xOffset .. xOffset + segWidth`).
-                // Subtracting `xOffset` gives the true `[0 .. segWidth]` local coordinate!
-                let localX = (pt.x >= xOffset - 6 && pt.x <= xOffset + segWidth + 6) ? (pt.x - xOffset) : pt.x
+                // The same space and math as the drag below. A guess between local and lane coordinates read the
+                // trailing edge as the middle whenever the segment started closer to 0 than its own width.
+                let localX = pt.x - 20.0 - xOffset // `trackHorizontalInset`
                 let clampedLocalX = max(0, min(segWidth, localX))
                 let onEdge = (clampedLocalX <= edgeHitWidth || clampedLocalX >= segWidth - edgeHitWidth)
                 if !isHovered {
@@ -4192,11 +4191,11 @@ private struct ShortcutTimelineSegmentView: View {
             }
         )
         .contentShape(Rectangle().inset(by: -3.0))
-        .onContinuousHover(coordinateSpace: .local) { phase in
+        .onContinuousHover(coordinateSpace: .named("timelineContentSpace")) { phase in
             switch phase {
             case .active(let pt):
                 guard activeDragMode == nil && NSEvent.pressedMouseButtons == 0 else { return }
-                let localX = (pt.x >= xOffset - 6 && pt.x <= xOffset + segWidth + 6) ? (pt.x - xOffset) : pt.x
+                let localX = pt.x - 20.0 - xOffset // as in the drag below (`trackHorizontalInset`)
                 if !isHovered {
                     isHovered = true
                 }

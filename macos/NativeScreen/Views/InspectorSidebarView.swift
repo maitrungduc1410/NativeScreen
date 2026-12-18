@@ -752,9 +752,9 @@ public struct InspectorSidebarView: View {
                 )
 
                 inspectorToggleRow(
-                    title: "Inset",
+                    title: "Border",
                     icon: nil,
-                    description: "Add inset around the screen.",
+                    description: "Add a thin border around the screen.",
                     isOn: Binding(
                         get: { session.document.frameStyle.inset.enabled },
                         set: { v in session.mutate { $0.frameStyle.inset.enabled = v } }
@@ -1051,563 +1051,566 @@ public struct InspectorSidebarView: View {
                 )
             }
 
-            if cursor.hidden {
-                inspectorToggleRow(
-                    title: "Hide cursor",
-                    icon: "eye.slash",
-                    description: nil,
-                    isOn: Binding(
-                        get: { session.document.cursor.hidden },
-                        set: { v in session.mutate { $0.cursor.hidden = v } }
-                    )
-                )
-            } else {
-                // 1. Cursor size slider + Reset
-                VStack(alignment: .leading, spacing: 6) {
-                    coalescedSlider(
-                        title: "Cursor size",
-                        value: Binding(
-                            get: { session.document.cursor.scale },
-                            set: { v in session.mutate { $0.cursor.scale = v } }
-                        ),
-                        range: 0.5...3.5,
-                        defaultValue: 1.6
-                    )
+            if !cursor.hidden {
+                VStack(alignment: .leading, spacing: 24) {
+                    // 1. Cursor size slider + Reset
+                    VStack(alignment: .leading, spacing: 6) {
+                        coalescedSlider(
+                            title: "Cursor size",
+                            value: Binding(
+                                get: { session.document.cursor.scale },
+                                set: { v in session.mutate { $0.cursor.scale = v } }
+                            ),
+                            range: 0.5...3.5,
+                            defaultValue: 1.6
+                        )
 
-                    if cursor.scale < 0.75 {
-                        Text("With small cursor size, consider disabling mouse cursor motion blur as it might reduce cursor visibility")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.ink.opacity(0.45))
-                    }
-                }
-
-                // 2. Cursor style (Single-row horizontal ScrollView with "App Store style" ~50% half-card peek on the right edge + auto-center on click!)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Cursor style")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.ink.opacity(0.92))
-
-                    ScrollViewReader { scrollProxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(CursorThemePreset.allThemes) { theme in
-                                    let isSelected = (normalizedThemeId == theme.id)
-                                    let previewVariantId = isSelected ? cursor.variantId : nil
-
-                                    CursorStyleHorizontalCardView(
-                                        theme: theme,
-                                        selectedVariantId: previewVariantId,
-                                        isSelected: isSelected,
-                                        cardSize: 50,
-                                        iconSize: 31
-                                    ) {
-                                        session.mutate {
-                                            $0.cursor.themeId = theme.id
-                                            if !theme.pointerVariants.isEmpty {
-                                                let currentVar = $0.cursor.variantId
-                                                if currentVar == nil || !theme.pointerVariants.contains(where: { $0.id == currentVar }) {
-                                                    $0.cursor.variantId = theme.pointerVariants.first?.id
-                                                }
-                                            } else {
-                                                $0.cursor.variantId = nil
-                                            }
-                                        }
-                                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                            scrollProxy.scrollTo(theme.id, anchor: .center)
-                                        }
-                                    }
-                                    .id(theme.id)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                            .padding(.trailing, 18)
-                        }
-                        .padding(.trailing, -18)
-                        .onAppear {
-                            if normalizedThemeId != CursorThemePreset.preferredOrder.first {
-                                DispatchQueue.main.async {
-                                    scrollProxy.scrollTo(normalizedThemeId, anchor: .center)
-                                }
-                            }
-                        }
-                        .onChange(of: normalizedThemeId) { _, newId in
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                scrollProxy.scrollTo(newId, anchor: .center)
-                            }
-                        }
-                    }
-
-                    // Variant Row (Shown whenever the selected cursor set has multiple variants, with ~50% half-card peek on the right edge!)
-                    if !activeTheme.pointerVariants.isEmpty {
-                        let activeVariantId = cursor.variantId
-                            .flatMap { id in activeTheme.pointerVariants.contains(where: { $0.id == id }) ? id : nil }
-                            ?? activeTheme.pointerVariants[0].id
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Variant")
-                                .font(.system(size: 12.5, weight: .medium))
+                        if cursor.scale < 0.75 {
+                            Text("With small cursor size, consider disabling mouse cursor motion blur as it might reduce cursor visibility")
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.ink.opacity(0.45))
-
-                            ScrollViewReader { variantProxy in
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 8) {
-                                        ForEach(activeTheme.pointerVariants) { variant in
-                                            let isVarSelected = (activeVariantId == variant.id)
-
-                                            Button {
-                                                session.mutate {
-                                                    $0.cursor.variantId = variant.id
-                                                }
-                                                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                                    variantProxy.scrollTo(variant.id, anchor: .center)
-                                                }
-                                            } label: {
-                                                Image(nsImage: CursorSpriteProvider.shared.previewNSImage(themeId: activeTheme.id, variantId: variant.id))
-                                                    .resizable()
-                                                    .interpolation(.high)
-                                                    .aspectRatio(contentMode: .fit)
-                                                    .frame(width: 26, height: 26)
-                                                    .frame(width: 48, height: 48)
-                                                    .background(
-                                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                            .fill(isVarSelected ? CursorStyleHorizontalCardView.tileSelected : CursorStyleHorizontalCardView.tileFill)
-                                                    )
-                                                    .overlay(
-                                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                            .strokeBorder(
-                                                                isVarSelected
-                                                                    ? Color(red: 0.44, green: 0.34, blue: 0.98)
-                                                                    : Color.ink.opacity(0.08),
-                                                                lineWidth: isVarSelected ? 1.5 : 1.0
-                                                            )
-                                                    )
-                                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                            }
-                                            .buttonStyle(.plain)
-                                            .appTooltip(CursorThemePreset.variantName(themeId: activeTheme.id, variantNumber: variant.variantNumber)?.localizedUI ?? "")
-                                            .id(variant.id)
-                                        }
-                                    }
-                                    .padding(.vertical, 2)
-                                    .padding(.trailing, 18)
-                                }
-                                .padding(.trailing, -18)
-                                .onAppear {
-                                    if activeVariantId != activeTheme.pointerVariants.first?.id {
-                                        DispatchQueue.main.async {
-                                            variantProxy.scrollTo(activeVariantId, anchor: .center)
-                                        }
-                                    }
-                                }
-                            }
                         }
-                        .padding(.top, 2)
-                    }
-                }
-
-                // 2B. Custom cursor pictures
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Custom cursor")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.ink.opacity(0.92))
-                    customCursorRow(title: "Arrow", slot: .pointer, image: cursor.customPointer)
-                    customCursorRow(title: "Hand", slot: .hand, image: cursor.customHand)
-                    if cursor.customPointer != nil || cursor.customHand != nil {
-                        Text("Click the picture to set the tip. Other shapes keep the style above.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                // 3. Always use pointer cursor
-                inspectorToggleRow(
-                    title: "Always use pointer cursor",
-                    icon: nil,
-                    description: "Don't change cursor, even if selecting text, etc.",
-                    isOn: Binding(
-                        get: { session.document.cursor.alwaysUsePointer },
-                        set: { v in session.mutate { $0.cursor.alwaysUsePointer = v } }
-                    )
-                )
-
-                inspectorToggleRow(
-                    title: "Keep other cursors as recorded",
-                    icon: nil,
-                    description: "Cursors the style above doesn't draw, like an app's own, show as they were.",
-                    isOn: Binding(
-                        get: { session.document.cursor.keepRecordedCursors },
-                        set: { v in session.mutate { $0.cursor.keepRecordedCursors = v } }
-                    )
-                )
-                .disabled(session.document.cursor.alwaysUsePointer)
-
-                inspectorDivider
-
-                // 4. Hide cursor if not moving + Loop cursor position + Hide cursor (`eye.slash`)
-                VStack(alignment: .leading, spacing: 20) {
-                    inspectorToggleRow(
-                        title: "Hide cursor if not moving",
-                        icon: nil,
-                        description: nil,
-                        isOn: Binding(
-                            get: { session.document.cursor.hideWhenIdleAfterMs != nil },
-                            set: { enabled in
-                                session.mutate {
-                                    if enabled {
-                                        $0.cursor.hideWhenIdleAfterMs = lastRememberedIdleMs
-                                    } else {
-                                        if let current = $0.cursor.hideWhenIdleAfterMs {
-                                            lastRememberedIdleMs = current
-                                        }
-                                        $0.cursor.hideWhenIdleAfterMs = nil
-                                    }
-                                }
-                            }
-                        )
-                    )
-
-                    if let idleMs = cursor.hideWhenIdleAfterMs {
-                        coalescedSlider(
-                            title: "Hide not moving cursor after",
-                            value: Binding(
-                                get: { idleMs / 1000.0 },
-                                set: { sec in
-                                    lastRememberedIdleMs = sec * 1000.0
-                                    session.mutate { $0.cursor.hideWhenIdleAfterMs = sec * 1000.0 }
-                                }
-                            ),
-                            range: 0.5...5.0,
-                            defaultValue: 2.0
-                        )
                     }
 
-                    inspectorToggleRow(
-                        title: "Loop cursor position",
-                        icon: nil,
-                        description: "Near the end of the video, cursor will move back to its initial position",
-                        isOn: Binding(
-                            get: { session.document.cursor.loopBackToStartMs != nil },
-                            set: { enabled in
-                                session.mutate {
-                                    if enabled {
-                                        $0.cursor.loopBackToStartMs = lastRememberedLoopMs
-                                    } else {
-                                        if let current = $0.cursor.loopBackToStartMs {
-                                            lastRememberedLoopMs = current
-                                        }
-                                        $0.cursor.loopBackToStartMs = nil
-                                    }
-                                }
-                            }
-                        )
-                    )
-
-                    if let loopMs = cursor.loopBackToStartMs {
-                        coalescedSlider(
-                            title: "Loop cursor position duration",
-                            value: Binding(
-                                get: { loopMs / 1000.0 },
-                                set: { sec in
-                                    lastRememberedLoopMs = sec * 1000.0
-                                    session.mutate { $0.cursor.loopBackToStartMs = sec * 1000.0 }
-                                }
-                            ),
-                            range: 1.0...4.0,
-                            defaultValue: 1.0
-                        )
-                    }
-
-                    inspectorToggleRow(
-                        title: "Hide cursor",
-                        icon: "eye.slash",
-                        description: nil,
-                        isOn: Binding(
-                            get: { session.document.cursor.hidden },
-                            set: { v in session.mutate { $0.cursor.hidden = v } }
-                        )
-                    )
-                }
-
-                inspectorDivider
-
-                // 5. Click effect (`None` | `Circle` with its color | `Ripple`) & Click sound (`None` and the sets in `CursorClickSoundPlayer.soundSets`)
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Click effect")
+                    // 2. Cursor style (Single-row horizontal ScrollView with "App Store style" ~50% half-card peek on the right edge + auto-center on click!)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Cursor style")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.ink.opacity(0.92))
 
-                        HStack(spacing: 6) {
-                            let currentVisual: ClickEffectStyle = {
-                                switch cursor.clickEffect.visualStyle {
-                                case .none: return .none
-                                case .circle: return .circle
-                                case .ripple, .pulse, .ring: return .ripple
-                                }
-                            }()
-
-                            inspectorPillOptionButton(title: "None", isSelected: currentVisual == .none) {
-                                session.mutate { $0.cursor.clickEffect.visualStyle = .none }
-                            }
-                            inspectorPillOptionButton(title: "Circle", isSelected: currentVisual == .circle) {
-                                session.mutate { $0.cursor.clickEffect.visualStyle = .circle }
-                            }
-                            inspectorPillOptionButton(title: "Ripple", isSelected: currentVisual == .ripple) {
-                                session.mutate { $0.cursor.clickEffect.visualStyle = .ripple }
-                            }
-                        }
-
-                        // The ripple bends the screen and has no color of its own, so only the circle gets one.
-                        if cursor.clickEffect.visualStyle == .circle {
-                            clickCircleColorRow
-                                .padding(.top, 4)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Click sound")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.ink.opacity(0.92))
-
-                        let normalizedSoundSet = CursorClickSoundPlayer.normalizedSoundSet(cursor.clickEffect.soundSet)
-
-                        ScrollViewReader { soundProxy in
+                        ScrollViewReader { scrollProxy in
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    inspectorPillOptionButton(title: "None", isSelected: normalizedSoundSet == nil, horizontalPadding: 12) {
-                                        session.mutate { $0.cursor.clickEffect.soundSet = nil }
-                                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                            soundProxy.scrollTo("none", anchor: .center)
-                                        }
-                                    }
-                                    .id("none")
+                                HStack(spacing: 8) {
+                                    ForEach(CursorThemePreset.allThemes) { theme in
+                                        let isSelected = (normalizedThemeId == theme.id)
+                                        let previewVariantId = isSelected ? cursor.variantId : nil
 
-                                    ForEach(CursorClickSoundPlayer.soundSets, id: \.id) { sound in
-                                        inspectorPillOptionButton(title: sound.title, isSelected: normalizedSoundSet == sound.id, horizontalPadding: 12) {
-                                            session.mutate { $0.cursor.clickEffect.soundSet = sound.id }
-                                            CursorClickSoundPlayer.shared.playClickSound(
-                                                soundSet: sound.id,
-                                                volume: session.document.cursor.clickEffect.soundVolume
-                                            )
-                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                                soundProxy.scrollTo(sound.id, anchor: .center)
+                                        CursorStyleHorizontalCardView(
+                                            theme: theme,
+                                            selectedVariantId: previewVariantId,
+                                            isSelected: isSelected,
+                                            cardSize: 50,
+                                            iconSize: 31
+                                        ) {
+                                            session.mutate {
+                                                $0.cursor.themeId = theme.id
+                                                if !theme.pointerVariants.isEmpty {
+                                                    let currentVar = $0.cursor.variantId
+                                                    if currentVar == nil || !theme.pointerVariants.contains(where: { $0.id == currentVar }) {
+                                                        $0.cursor.variantId = theme.pointerVariants.first?.id
+                                                    }
+                                                } else {
+                                                    $0.cursor.variantId = nil
+                                                }
+                                            }
+                                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                                scrollProxy.scrollTo(theme.id, anchor: .center)
                                             }
                                         }
-                                        .id(sound.id)
+                                        .id(theme.id)
                                     }
                                 }
                                 .padding(.vertical, 2)
                                 .padding(.trailing, 18)
                             }
                             .padding(.trailing, -18)
-                        }
-
-                        if let activeSound = normalizedSoundSet {
-                            coalescedSlider(
-                                title: "Click sound volume",
-                                icon: "computermouse",
-                                value: Binding(
-                                    get: { session.document.cursor.clickEffect.soundVolume },
-                                    set: { v in session.mutate { $0.cursor.clickEffect.soundVolume = v } }
-                                ),
-                                range: 0.0...1.0,
-                                defaultValue: 0.50
-                            )
-
-                            Button {
-                                CursorClickSoundPlayer.shared.playClickSound(
-                                    soundSet: activeSound,
-                                    volume: session.document.cursor.clickEffect.soundVolume
-                                )
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "speaker.wave.2")
-                                        .font(.system(size: 13, weight: .medium))
-                                    Text("Play click sound preview")
-                                        .font(.system(size: 12.5, weight: .medium))
+                            .onAppear {
+                                if normalizedThemeId != CursorThemePreset.preferredOrder.first {
+                                    DispatchQueue.main.async {
+                                        scrollProxy.scrollTo(normalizedThemeId, anchor: .center)
+                                    }
                                 }
-                                .foregroundStyle(.ink.opacity(0.92))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 36)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color.ink.opacity(0.04))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Color.ink.opacity(0.10), lineWidth: 1)
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .onChange(of: normalizedThemeId) { _, newId in
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                    scrollProxy.scrollTo(newId, anchor: .center)
+                                }
+                            }
                         }
-                    }
-                }
 
-                inspectorDivider
+                        // Variant Row (Shown whenever the selected cursor set has multiple variants, with ~50% half-card peek on the right edge!)
+                        if !activeTheme.pointerVariants.isEmpty {
+                            let activeVariantId = cursor.variantId
+                                .flatMap { id in activeTheme.pointerVariants.contains(where: { $0.id == id }) ? id : nil }
+                                ?? activeTheme.pointerVariants[0].id
 
-                // 6. Collapsible `Rotation` Section
-                inspectorCollapsibleSection(
-                    title: "Rotation",
-                    isExpanded: $isRotationSectionExpanded
-                ) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        coalescedSlider(
-                            title: "Rotate cursor",
-                            value: Binding(
-                                get: { session.document.cursor.baseRotationDegrees },
-                                set: { v in session.mutate { $0.cursor.baseRotationDegrees = v } }
-                            ),
-                            range: -180.0...180.0,
-                            defaultValue: 0.0
-                        )
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Variant")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.ink.opacity(0.45))
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 7) {
-                                Image(systemName: "cursorarrow.motionlines")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(.ink.opacity(0.88))
-                                Text("Rotate while moving")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(.ink.opacity(0.92))
-                            }
+                                ScrollViewReader { variantProxy in
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 8) {
+                                            ForEach(activeTheme.pointerVariants) { variant in
+                                                let isVarSelected = (activeVariantId == variant.id)
 
-                            Text("How the cursor rotates as it chases the mouse.")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.ink.opacity(0.45))
-
-                            HStack(spacing: 6) {
-                                ForEach(CursorRotationMode.allCases) { mode in
-                                    let isSelected = (cursor.rotationMode == mode)
-                                    inspectorPillOptionButton(title: mode.label, isSelected: isSelected) {
-                                        session.mutate {
-                                            $0.cursor.rotationMode = mode
-                                            $0.cursor.velocityRotationEnabled = true
+                                                Button {
+                                                    session.mutate {
+                                                        $0.cursor.variantId = variant.id
+                                                    }
+                                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                                        variantProxy.scrollTo(variant.id, anchor: .center)
+                                                    }
+                                                } label: {
+                                                    Image(nsImage: CursorSpriteProvider.shared.previewNSImage(themeId: activeTheme.id, variantId: variant.id))
+                                                        .resizable()
+                                                        .interpolation(.high)
+                                                        .aspectRatio(contentMode: .fit)
+                                                        .frame(width: 26, height: 26)
+                                                        .frame(width: 48, height: 48)
+                                                        .background(
+                                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                                .fill(isVarSelected ? CursorStyleHorizontalCardView.tileSelected : CursorStyleHorizontalCardView.tileFill)
+                                                        )
+                                                        .overlay(
+                                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                                .strokeBorder(
+                                                                    isVarSelected
+                                                                        ? Color(red: 0.44, green: 0.34, blue: 0.98)
+                                                                        : Color.ink.opacity(0.08),
+                                                                    lineWidth: isVarSelected ? 1.5 : 1.0
+                                                                )
+                                                        )
+                                                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .appTooltip(CursorThemePreset.variantName(themeId: activeTheme.id, variantNumber: variant.variantNumber)?.localizedUI ?? "")
+                                                .id(variant.id)
+                                            }
+                                        }
+                                        .padding(.vertical, 2)
+                                        .padding(.trailing, 18)
+                                    }
+                                    .padding(.trailing, -18)
+                                    .onAppear {
+                                        if activeVariantId != activeTheme.pointerVariants.first?.id {
+                                            DispatchQueue.main.async {
+                                                variantProxy.scrollTo(activeVariantId, anchor: .center)
+                                            }
                                         }
                                     }
                                 }
-                                Spacer()
                             }
-
-                            Text(cursor.rotationMode.descriptionText)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.ink.opacity(0.45))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        if cursor.rotationMode == .tilt {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Tilt amount")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(.ink.opacity(0.92))
-                                Text("How strongly horizontal movement leans the cursor.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.ink.opacity(0.45))
-
-                                coalescedSliderRowOnly(
-                                    value: Binding(
-                                        get: { session.document.cursor.velocityRotationIntensity },
-                                        set: { v in
-                                            session.mutate {
-                                                $0.cursor.velocityRotationIntensity = v
-                                                $0.cursor.velocityRotationEnabled = (v > 0.01)
-                                            }
-                                        }
-                                    ),
-                                    range: 0.0...2.0,
-                                    defaultValue: 0.5
-                                )
-                                .padding(.top, 3)
-                            }
+                            .padding(.top, 2)
                         }
                     }
-                }
 
-                // 7. Collapsible `Advanced` Section
-                inspectorCollapsibleSection(
-                    title: "Advanced",
-                    isExpanded: $isAdvancedCursorSectionExpanded
-                ) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if cursor.loopBackToStartMs == nil {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Stop cursor movement at the end of the video")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(.ink.opacity(0.92))
-                                Text("Near the end of the video, the last mouse movement often leads to clicking \"Stop Recording,\" which you might not want to be visible. Adjust how long before the end of the video the mouse cursor will stop moving.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.ink.opacity(0.45))
-                                    .fixedSize(horizontal: false, vertical: true)
-
-                                coalescedSliderRowOnly(
-                                    value: Binding(
-                                        get: { session.document.cursor.stopMovementInLastPartMs },
-                                        set: { v in session.mutate { $0.cursor.stopMovementInLastPartMs = v } }
-                                    ),
-                                    range: 0.0...5000.0,
-                                    defaultValue: 0.0
-                                )
-                                .padding(.top, 2)
-                            }
+                    // 2B. Custom cursor pictures
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Custom cursor")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.ink.opacity(0.92))
+                        customCursorRow(title: "Arrow", slot: .pointer, image: cursor.customPointer)
+                        customCursorRow(title: "Hand", slot: .hand, image: cursor.customHand)
+                        if cursor.customPointer != nil || cursor.customHand != nil {
+                            Text("Click the picture to set the tip. Other shapes keep the style above.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
                         }
+                    }
 
+                    // 3. Always use pointer cursor
+                    inspectorToggleRow(
+                        title: "Always use pointer cursor",
+                        icon: nil,
+                        description: "Don't change cursor, even if selecting text, etc.",
+                        isOn: Binding(
+                            get: { session.document.cursor.alwaysUsePointer },
+                            set: { v in session.mutate { $0.cursor.alwaysUsePointer = v } }
+                        )
+                    )
+
+                    inspectorToggleRow(
+                        title: "Keep other cursors as recorded",
+                        icon: nil,
+                        description: "Cursors the style above doesn't draw, like an app's own, show as they were.",
+                        isOn: Binding(
+                            get: { session.document.cursor.keepRecordedCursors },
+                            set: { v in session.mutate { $0.cursor.keepRecordedCursors = v } }
+                        )
+                    )
+                    .disabled(session.document.cursor.alwaysUsePointer)
+
+                    inspectorDivider
+
+                    // 4. Hide cursor if not moving + Loop cursor position + Hide cursor (`eye.slash`)
+                    VStack(alignment: .leading, spacing: 20) {
                         inspectorToggleRow(
-                            title: "Remove cursor shakes",
+                            title: "Hide cursor if not moving",
                             icon: nil,
-                            description: "If you use some accessibility apps that can control your mouse, it is possible those apps will cause sudden, short movements of your mouse. This option allows trying to detect and remove them.",
+                            description: nil,
                             isOn: Binding(
-                                get: { session.document.cursor.removeShakeThresholdPx > 0.01 },
+                                get: { session.document.cursor.hideWhenIdleAfterMs != nil },
                                 set: { enabled in
                                     session.mutate {
                                         if enabled {
-                                            $0.cursor.removeShakeThresholdPx = max(1.0, lastRememberedShakeThreshold)
+                                            $0.cursor.hideWhenIdleAfterMs = lastRememberedIdleMs
                                         } else {
-                                            if $0.cursor.removeShakeThresholdPx > 0.01 {
-                                                lastRememberedShakeThreshold = $0.cursor.removeShakeThresholdPx
+                                            if let current = $0.cursor.hideWhenIdleAfterMs {
+                                                lastRememberedIdleMs = current
                                             }
-                                            $0.cursor.removeShakeThresholdPx = 0.0
+                                            $0.cursor.hideWhenIdleAfterMs = nil
                                         }
                                     }
                                 }
                             )
                         )
 
-                        if cursor.removeShakeThresholdPx > 0.01 {
+                        if let idleMs = cursor.hideWhenIdleAfterMs {
                             coalescedSlider(
-                                title: "Remove cursor shakes threshold",
+                                title: "Hide not moving cursor after",
                                 value: Binding(
-                                    get: { session.document.cursor.removeShakeThresholdPx },
-                                    set: { v in
-                                        lastRememberedShakeThreshold = v
-                                        session.mutate { $0.cursor.removeShakeThresholdPx = v }
+                                    get: { idleMs / 1000.0 },
+                                    set: { sec in
+                                        lastRememberedIdleMs = sec * 1000.0
+                                        session.mutate { $0.cursor.hideWhenIdleAfterMs = sec * 1000.0 }
                                     }
                                 ),
-                                range: 1.0...20.0,
-                                defaultValue: 4.0
+                                range: 0.5...5.0,
+                                defaultValue: 2.0
                             )
                         }
 
                         inspectorToggleRow(
-                            title: "Optimize cursor changes",
+                            title: "Loop cursor position",
                             icon: nil,
-                            description: "NativeScreen will try to minimize rapid cursor changes (eg when quickly moving over some elements) when this option is enabled.",
+                            description: "Near the end of the video, cursor will move back to its initial position",
                             isOn: Binding(
-                                get: { session.document.cursor.optimizeCursorChanges },
-                                set: { v in session.mutate { $0.cursor.optimizeCursorChanges = v } }
+                                get: { session.document.cursor.loopBackToStartMs != nil },
+                                set: { enabled in
+                                    session.mutate {
+                                        if enabled {
+                                            $0.cursor.loopBackToStartMs = lastRememberedLoopMs
+                                        } else {
+                                            if let current = $0.cursor.loopBackToStartMs {
+                                                lastRememberedLoopMs = current
+                                            }
+                                            $0.cursor.loopBackToStartMs = nil
+                                        }
+                                    }
+                                }
                             )
                         )
 
-                        inspectorToggleRow(
-                            title: "Keep cursor in sync with hovers",
-                            icon: nil,
-                            description: "When something lights up under the moving mouse, like a menu item or a button, the cursor gets there just in time, setting off a little earlier or moving a little faster, so the highlight never shows before the cursor does.",
-                            isOn: Binding(
-                                get: { session.document.cursor.keepInSyncWithHovers },
-                                set: { v in session.mutate { $0.cursor.keepInSyncWithHovers = v } }
+                        if let loopMs = cursor.loopBackToStartMs {
+                            coalescedSlider(
+                                title: "Loop cursor position duration",
+                                value: Binding(
+                                    get: { loopMs / 1000.0 },
+                                    set: { sec in
+                                        lastRememberedLoopMs = sec * 1000.0
+                                        session.mutate { $0.cursor.loopBackToStartMs = sec * 1000.0 }
+                                    }
+                                ),
+                                range: 1.0...4.0,
+                                defaultValue: 1.0
                             )
-                        )
+                        }
                     }
                 }
+                .transition(.opacity)
+            }
+
+            // Stays in place while the settings above and below fold away, so the panel animates instead of jumping.
+            inspectorToggleRow(
+                title: "Hide cursor",
+                icon: "eye.slash",
+                description: nil,
+                isOn: Binding(
+                    get: { session.document.cursor.hidden },
+                    set: { v in
+                        withAnimation(AccessibilityText.reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                            session.mutate { $0.cursor.hidden = v }
+                        }
+                    }
+                )
+            )
+
+            if !cursor.hidden {
+                VStack(alignment: .leading, spacing: 24) {
+                    inspectorDivider
+
+                    // 5. Click effect (`None` | `Circle` with its color | `Ripple`) & Click sound (`None` and the sets in `CursorClickSoundPlayer.soundSets`)
+                    VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Click effect")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.ink.opacity(0.92))
+
+                            HStack(spacing: 6) {
+                                let currentVisual: ClickEffectStyle = {
+                                    switch cursor.clickEffect.visualStyle {
+                                    case .none: return .none
+                                    case .circle: return .circle
+                                    case .ripple, .pulse, .ring: return .ripple
+                                    }
+                                }()
+
+                                inspectorPillOptionButton(title: "None", isSelected: currentVisual == .none) {
+                                    session.mutate { $0.cursor.clickEffect.visualStyle = .none }
+                                }
+                                inspectorPillOptionButton(title: "Circle", isSelected: currentVisual == .circle) {
+                                    session.mutate { $0.cursor.clickEffect.visualStyle = .circle }
+                                }
+                                inspectorPillOptionButton(title: "Ripple", isSelected: currentVisual == .ripple) {
+                                    session.mutate { $0.cursor.clickEffect.visualStyle = .ripple }
+                                }
+                            }
+
+                            // The ripple bends the screen and has no color of its own, so only the circle gets one.
+                            if cursor.clickEffect.visualStyle == .circle {
+                                clickCircleColorRow
+                                    .padding(.top, 4)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Click sound")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.ink.opacity(0.92))
+
+                            let normalizedSoundSet = CursorClickSoundPlayer.normalizedSoundSet(cursor.clickEffect.soundSet)
+
+                            ScrollViewReader { soundProxy in
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        inspectorPillOptionButton(title: "None", isSelected: normalizedSoundSet == nil, horizontalPadding: 12) {
+                                            session.mutate { $0.cursor.clickEffect.soundSet = nil }
+                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                                soundProxy.scrollTo("none", anchor: .center)
+                                            }
+                                        }
+                                        .id("none")
+
+                                        ForEach(CursorClickSoundPlayer.soundSets, id: \.id) { sound in
+                                            inspectorPillOptionButton(title: sound.title, isSelected: normalizedSoundSet == sound.id, horizontalPadding: 12) {
+                                                session.mutate { $0.cursor.clickEffect.soundSet = sound.id }
+                                                CursorClickSoundPlayer.shared.playClickSound(
+                                                    soundSet: sound.id,
+                                                    volume: session.document.cursor.clickEffect.soundVolume
+                                                )
+                                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                                    soundProxy.scrollTo(sound.id, anchor: .center)
+                                                }
+                                            }
+                                            .id(sound.id)
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
+                                    .padding(.trailing, 18)
+                                }
+                                .padding(.trailing, -18)
+                            }
+
+                            if let activeSound = normalizedSoundSet {
+                                coalescedSlider(
+                                    title: "Click sound volume",
+                                    icon: "computermouse",
+                                    value: Binding(
+                                        get: { session.document.cursor.clickEffect.soundVolume },
+                                        set: { v in session.mutate { $0.cursor.clickEffect.soundVolume = v } }
+                                    ),
+                                    range: 0.0...1.0,
+                                    defaultValue: 0.50
+                                )
+
+                                Button {
+                                    CursorClickSoundPlayer.shared.playClickSound(
+                                        soundSet: activeSound,
+                                        volume: session.document.cursor.clickEffect.soundVolume
+                                    )
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "speaker.wave.2")
+                                            .font(.system(size: 13, weight: .medium))
+                                        Text("Play click sound preview")
+                                            .font(.system(size: 12.5, weight: .medium))
+                                    }
+                                    .foregroundStyle(.ink.opacity(0.92))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 36)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(Color.ink.opacity(0.04))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.ink.opacity(0.10), lineWidth: 1)
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    inspectorDivider
+
+                    // 6. Collapsible `Rotation` Section
+                    inspectorCollapsibleSection(
+                        title: "Rotation",
+                        isExpanded: $isRotationSectionExpanded
+                    ) {
+                        VStack(alignment: .leading, spacing: 16) {
+                            coalescedSlider(
+                                title: "Rotate cursor",
+                                value: Binding(
+                                    get: { session.document.cursor.baseRotationDegrees },
+                                    set: { v in session.mutate { $0.cursor.baseRotationDegrees = v } }
+                                ),
+                                range: -180.0...180.0,
+                                defaultValue: 0.0
+                            )
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "cursorarrow.motionlines")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.ink.opacity(0.88))
+                                    Text("Rotate while moving")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.ink.opacity(0.92))
+                                }
+
+                                Text("How the cursor rotates as it chases the mouse.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.ink.opacity(0.45))
+
+                                HStack(spacing: 6) {
+                                    ForEach(CursorRotationMode.allCases) { mode in
+                                        let isSelected = (cursor.rotationMode == mode)
+                                        inspectorPillOptionButton(title: mode.label, isSelected: isSelected) {
+                                            session.mutate {
+                                                $0.cursor.rotationMode = mode
+                                                $0.cursor.velocityRotationEnabled = true
+                                            }
+                                        }
+                                    }
+                                    Spacer()
+                                }
+
+                                Text(cursor.rotationMode.descriptionText)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.ink.opacity(0.45))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            if cursor.rotationMode == .tilt {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Tilt amount")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.ink.opacity(0.92))
+                                    Text("How strongly horizontal movement leans the cursor.")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.ink.opacity(0.45))
+
+                                    coalescedSliderRowOnly(
+                                        value: Binding(
+                                            get: { session.document.cursor.velocityRotationIntensity },
+                                            set: { v in
+                                                session.mutate {
+                                                    $0.cursor.velocityRotationIntensity = v
+                                                    $0.cursor.velocityRotationEnabled = (v > 0.01)
+                                                }
+                                            }
+                                        ),
+                                        range: 0.0...2.0,
+                                        defaultValue: 0.5
+                                    )
+                                    .padding(.top, 3)
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. Collapsible `Advanced` Section
+                    inspectorCollapsibleSection(
+                        title: "Advanced",
+                        isExpanded: $isAdvancedCursorSectionExpanded
+                    ) {
+                        VStack(alignment: .leading, spacing: 18) {
+                            if cursor.loopBackToStartMs == nil {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Stop cursor movement at the end of the video")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.ink.opacity(0.92))
+                                    Text("Near the end of the video, the last mouse movement often leads to clicking \"Stop Recording,\" which you might not want to be visible. Adjust how long before the end of the video the mouse cursor will stop moving.")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.ink.opacity(0.45))
+                                        .fixedSize(horizontal: false, vertical: true)
+
+                                    coalescedSliderRowOnly(
+                                        value: Binding(
+                                            get: { session.document.cursor.stopMovementInLastPartMs },
+                                            set: { v in session.mutate { $0.cursor.stopMovementInLastPartMs = v } }
+                                        ),
+                                        range: 0.0...5000.0,
+                                        defaultValue: 0.0
+                                    )
+                                    .padding(.top, 2)
+                                }
+                            }
+
+                            inspectorToggleRow(
+                                title: "Remove cursor shakes",
+                                icon: nil,
+                                description: "If you use some accessibility apps that can control your mouse, it is possible those apps will cause sudden, short movements of your mouse. This option allows trying to detect and remove them.",
+                                isOn: Binding(
+                                    get: { session.document.cursor.removeShakeThresholdPx > 0.01 },
+                                    set: { enabled in
+                                        session.mutate {
+                                            if enabled {
+                                                $0.cursor.removeShakeThresholdPx = max(1.0, lastRememberedShakeThreshold)
+                                            } else {
+                                                if $0.cursor.removeShakeThresholdPx > 0.01 {
+                                                    lastRememberedShakeThreshold = $0.cursor.removeShakeThresholdPx
+                                                }
+                                                $0.cursor.removeShakeThresholdPx = 0.0
+                                            }
+                                        }
+                                    }
+                                )
+                            )
+
+                            if cursor.removeShakeThresholdPx > 0.01 {
+                                coalescedSlider(
+                                    title: "Remove cursor shakes threshold",
+                                    value: Binding(
+                                        get: { session.document.cursor.removeShakeThresholdPx },
+                                        set: { v in
+                                            lastRememberedShakeThreshold = v
+                                            session.mutate { $0.cursor.removeShakeThresholdPx = v }
+                                        }
+                                    ),
+                                    range: 1.0...20.0,
+                                    defaultValue: 4.0
+                                )
+                            }
+
+                            inspectorToggleRow(
+                                title: "Optimize cursor changes",
+                                icon: nil,
+                                description: "NativeScreen will try to minimize rapid cursor changes (eg when quickly moving over some elements) when this option is enabled.",
+                                isOn: Binding(
+                                    get: { session.document.cursor.optimizeCursorChanges },
+                                    set: { v in session.mutate { $0.cursor.optimizeCursorChanges = v } }
+                                )
+                            )
+
+                            inspectorToggleRow(
+                                title: "Keep cursor in sync with hovers",
+                                icon: nil,
+                                description: "When something lights up under the moving mouse, like a menu item or a button, the cursor gets there just in time, setting off a little earlier or moving a little faster, so the highlight never shows before the cursor does.",
+                                isOn: Binding(
+                                    get: { session.document.cursor.keepInSyncWithHovers },
+                                    set: { v in session.mutate { $0.cursor.keepInSyncWithHovers = v } }
+                                )
+                            )
+                        }
+                    }
+                }
+                .transition(.opacity)
             }
         }
     }

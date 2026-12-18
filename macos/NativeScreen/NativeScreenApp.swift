@@ -149,7 +149,7 @@ struct NativeScreenApp: App {
                 Menu("Recent Projects") {
                     ForEach(workspace.recentProjectURLs.prefix(10), id: \.path) { url in
                         Button(url.deletingPathExtension().lastPathComponent) {
-                            _ = workspace.openOrFocusProject(at: url)
+                            _ = workspace.openRecentProject(at: url)
                         }
                     }
                 }

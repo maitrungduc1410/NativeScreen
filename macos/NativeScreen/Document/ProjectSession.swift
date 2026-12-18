@@ -797,30 +797,7 @@ public final class ProjectSession: Identifiable {
             keyframes: [MaskKeyframe(sourceMs: startMs, rect01: clampedRect)]
         )
 
-        var targetTrackId = ""
-        mutate { doc in
-            if let freeTrackIndex = doc.timeline.maskTracks.firstIndex(where: { track in
-                !track.items.contains(where: { !(endMs <= $0.sourceStartMs + 30.0 || startMs >= $0.sourceEndMs - 30.0) })
-            }) {
-                doc.timeline.maskTracks[freeTrackIndex].isHidden = false
-                doc.timeline.maskTracks[freeTrackIndex].items.append(item)
-                doc.timeline.maskTracks[freeTrackIndex].items.sort { $0.sourceStartMs < $1.sourceStartMs }
-                targetTrackId = doc.timeline.maskTracks[freeTrackIndex].id
-            } else {
-                let newTrackNumber = doc.timeline.maskTracks.count + 1
-                let newTrack = MaskTrack(
-                    name: newTrackNumber == 1 ? "Masks" : "Masks \(newTrackNumber)",
-                    isHidden: false,
-                    items: [item]
-                )
-                doc.timeline.maskTracks.append(newTrack)
-                targetTrackId = newTrack.id
-            }
-        }
-        selectMask(item.id)
-        if !targetTrackId.isEmpty {
-            scrollToTimelineTrack("track_mask_\(targetTrackId)")
-        }
+        insertMaskOnFreeTrack(item)
     }
 
     public func selectCaption(_ id: String?) {
@@ -1629,6 +1606,35 @@ public final class ProjectSession: Identifiable {
         scrollToTimelineTrack("track_zoom")
     }
 
+    /// Puts a mask on the first track where it overlaps nothing (showing that track), or on a new track, then selects it
+    /// and scrolls to it. Items on one mask track never overlap.
+    public func insertMaskOnFreeTrack(_ item: MaskItem) {
+        var targetTrackId = ""
+        mutate { doc in
+            if let freeTrackIndex = doc.timeline.maskTracks.firstIndex(where: { track in
+                !track.items.contains(where: { !(item.sourceEndMs <= $0.sourceStartMs + 30.0 || item.sourceStartMs >= $0.sourceEndMs - 30.0) })
+            }) {
+                doc.timeline.maskTracks[freeTrackIndex].isHidden = false
+                doc.timeline.maskTracks[freeTrackIndex].items.append(item)
+                doc.timeline.maskTracks[freeTrackIndex].items.sort { $0.sourceStartMs < $1.sourceStartMs }
+                targetTrackId = doc.timeline.maskTracks[freeTrackIndex].id
+            } else {
+                let newTrackNumber = doc.timeline.maskTracks.count + 1
+                let newTrack = MaskTrack(
+                    name: newTrackNumber == 1 ? "Masks" : "Masks \(newTrackNumber)",
+                    isHidden: false,
+                    items: [item]
+                )
+                doc.timeline.maskTracks.append(newTrack)
+                targetTrackId = newTrack.id
+            }
+        }
+        selectMask(item.id)
+        if !targetTrackId.isEmpty {
+            scrollToTimelineTrack("track_mask_\(targetTrackId)")
+        }
+    }
+
     public func addMaskAtPlayhead(type: MaskType = .blur, style: MaskStyle = .gaussian) {
         let srcMs = committedSourceTimeMs
         let maxDur = metadata.durationMs
@@ -1654,30 +1660,7 @@ public final class ProjectSession: Identifiable {
             keyframes: [MaskKeyframe(sourceMs: startMs, rect01: initialRect)]
         )
 
-        var targetTrackId = ""
-        mutate { doc in
-            if let freeTrackIndex = doc.timeline.maskTracks.firstIndex(where: { track in
-                !track.items.contains(where: { !(endMs <= $0.sourceStartMs + 30.0 || startMs >= $0.sourceEndMs - 30.0) })
-            }) {
-                doc.timeline.maskTracks[freeTrackIndex].isHidden = false
-                doc.timeline.maskTracks[freeTrackIndex].items.append(item)
-                doc.timeline.maskTracks[freeTrackIndex].items.sort { $0.sourceStartMs < $1.sourceStartMs }
-                targetTrackId = doc.timeline.maskTracks[freeTrackIndex].id
-            } else {
-                let newTrackNumber = doc.timeline.maskTracks.count + 1
-                let newTrack = MaskTrack(
-                    name: newTrackNumber == 1 ? "Masks" : "Masks \(newTrackNumber)",
-                    isHidden: false,
-                    items: [item]
-                )
-                doc.timeline.maskTracks.append(newTrack)
-                targetTrackId = newTrack.id
-            }
-        }
-        selectMask(item.id)
-        if !targetTrackId.isEmpty {
-            scrollToTimelineTrack("track_mask_\(targetTrackId)")
-        }
+        insertMaskOnFreeTrack(item)
     }
 
     public func addMaskInRange(trackId: String, sourceStartMs: Double, sourceEndMs: Double) {
@@ -2507,14 +2490,11 @@ public final class ProjectSession: Identifiable {
             newMask.id = UUID().uuidString
             newMask.sourceStartMs = min(max(0.0, srcMs), max(0.0, maxDur - 300.0))
             newMask.sourceEndMs = min(maxDur, newMask.sourceStartMs + dur)
-            mutate { doc in
-                if doc.timeline.maskTracks.isEmpty {
-                    doc.timeline.maskTracks.append(MaskTrack(id: UUID().uuidString, name: "Masks", items: [newMask]))
-                } else {
-                    doc.timeline.maskTracks[0].items.append(newMask)
-                }
-                selectedMaskId = newMask.id
-            }
+            // Keyframes move with the mask, and it goes on a track where it overlaps nothing (it used to land on the
+            // first track, over whatever was there).
+            let delta = newMask.sourceStartMs - copiedMask.sourceStartMs
+            for k in newMask.keyframes.indices { newMask.keyframes[k].sourceMs += delta }
+            insertMaskOnFreeTrack(newMask)
             showToast("Mask settings pasted")
         }
     }

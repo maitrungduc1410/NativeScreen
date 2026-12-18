@@ -996,6 +996,28 @@ public struct ProjectEditorWindowView: View {
         window.makeFirstResponder(nil)
     }
 
+    /// Whether a key or modifier event belongs to this editor: typed in its window or in a window it shows over itself
+    /// (a popover, a sheet). Before the window is known every event counts, as before.
+    private func isForThisEditor(_ event: NSEvent) -> Bool {
+        guard let editorWindow = ProjectWorkspaceStore.shared.editorWindow(for: session) else { return true }
+        var window = event.window
+        while let current = window {
+            if current === editorWindow { return true }
+            window = current.parent ?? current.sheetParent
+        }
+        return false
+    }
+
+    /// Shortcuts that only move between, hide, close or open windows (⌘`, ⌘W, ⌘M, ⌘H, ⌘Q, ⌘,). They still work while
+    /// an export locks the editor: closing asks first (`windowShouldClose`), and nothing here edits the project.
+    private static func isWindowShortcut(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.contains(.command), !flags.contains(.control) else { return false }
+        // The window-cycling key is the one above Tab (key code 50) on every layout; the others go by their letter.
+        if event.keyCode == 50 { return true }
+        return ["`", "w", "m", "h", "q", ","].contains(event.charactersIgnoringModifiers?.lowercased() ?? "")
+    }
+
     private func installEditorKeyMonitor() {
         removeEditorKeyMonitor()
 
@@ -1015,6 +1037,7 @@ public struct ProjectEditorWindowView: View {
 
         // Hold `Option` (`⌥`) key to temporarily enable Split Mode (`Split clip (⌥)`), and turn it off immediately on release!
         flagsChangedMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            guard isForThisEditor(event) else { return event }
             if let responder = event.window?.firstResponder, responder is NSTextView {
                 return event
             }
@@ -1037,6 +1060,10 @@ public struct ProjectEditorWindowView: View {
         }
 
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Every editor's monitor sees every key in the app; only this editor's window (and what it shows on top of
+            // itself) is ours. Otherwise the first editor's monitor took Space, ESC or its export lock for keys typed
+            // in another window.
+            guard isForThisEditor(event) else { return event }
             // While the inspector records a shortcut's keys, every key (C, Space, ⌘K...) belongs to the recorder.
             if session.isRecordingShortcutKeys { return event }
             // The export save panel (and its replace prompt) is a sheet on this window: its name field, Return and Esc
@@ -1057,14 +1084,14 @@ public struct ProjectEditorWindowView: View {
                     cancelActiveExport()
                     return nil
                 }
-                return nil
+                return Self.isWindowShortcut(event) ? event : nil
             }
 
             if let agentExport = session.agentExport {
                 if event.keyCode == 53 { // ESC stops an export an agent started, like one started here
                     agentExport.stop()
                 }
-                return nil
+                return Self.isWindowShortcut(event) ? event : nil
             }
 
             if isShowingExportSheet {

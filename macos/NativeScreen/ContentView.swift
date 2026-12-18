@@ -166,7 +166,7 @@ struct ContentView: View {
                                     Spacer()
 
                                     Button("Open Editor") {
-                                        if let session = workspace.openOrFocusProject(at: url) {
+                                        if let session = workspace.openRecentProject(at: url) {
                                             openWindow(id: "project-editor", value: session.id)
                                         }
                                     }
