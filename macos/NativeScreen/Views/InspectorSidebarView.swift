@@ -2025,16 +2025,50 @@ public struct InspectorSidebarView: View {
                     defaultValue: 12.0
                 )
 
+                // Same size and shape as the inspector's other full-width buttons.
                 Button(role: .destructive) {
                     session.deleteMask(maskId: maskId)
                 } label: {
-                    Label("Delete Mask Region", systemImage: "trash")
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text("Delete Mask Region")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .foregroundStyle(Color.red.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.ink.opacity(0.04))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.ink.opacity(0.08), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
             }
         }
+    }
+
+    private static let backgroundAudioGenres = ["Lo-Fi", "Commercial", "Electronic", "Instrumental"]
+
+    private static func backgroundAudioTracks(inGenre genre: String) -> [String] {
+        switch genre {
+        case "Commercial": return ["Upbeat Spark", "Warm Horizon", "Bright Lounge", "Lean Groove"]
+        case "Electronic": return ["Pulse Drive", "Lean Groove", "Midnight Study", "Sunny Lo-Fi"]
+        case "Instrumental": return ["Velvet Keys", "Soft Rain", "Warm Horizon", "Chill Hop"]
+        default: return ["Sunny Lo-Fi", "Lean Groove", "Bright Lounge", "Chill Hop"]
+        }
+    }
+
+    private func showGenre(of trackName: String?) {
+        guard let trackName, !Self.backgroundAudioTracks(inGenre: selectedAudioGenre).contains(trackName),
+              let genre = Self.backgroundAudioGenres.first(where: { Self.backgroundAudioTracks(inGenre: $0).contains(trackName) })
+        else { return }
+        selectedAudioGenre = genre
     }
 
     // MARK: - Camera background and sticker
@@ -2485,22 +2519,19 @@ public struct InspectorSidebarView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(["Lo-Fi", "Commercial", "Electronic", "Instrumental"], id: \.self) { genre in
+                        ForEach(Self.backgroundAudioGenres, id: \.self) { genre in
                             inspectorPillOptionButton(title: genre, isSelected: selectedAudioGenre == genre) {
                                 selectedAudioGenre = genre
                             }
                         }
                     }
                 }
+                // The genre is only a filter. When undo, redo or opening a project brings back a track the current
+                // genre does not list, show a genre that does, so the selected track is visible.
+                .onAppear { showGenre(of: session.document.audio.backgroundMusic.relativePath) }
+                .onChange(of: session.document.audio.backgroundMusic.relativePath) { _, path in showGenre(of: path) }
 
-                let genreTracks: [String] = {
-                    switch selectedAudioGenre {
-                    case "Commercial": return ["Upbeat Spark", "Warm Horizon", "Bright Lounge", "Lean Groove"]
-                    case "Electronic": return ["Pulse Drive", "Lean Groove", "Midnight Study", "Sunny Lo-Fi"]
-                    case "Instrumental": return ["Velvet Keys", "Soft Rain", "Warm Horizon", "Chill Hop"]
-                    default: return ["Sunny Lo-Fi", "Lean Groove", "Bright Lounge", "Chill Hop"]
-                    }
-                }()
+                let genreTracks = Self.backgroundAudioTracks(inGenre: selectedAudioGenre)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {

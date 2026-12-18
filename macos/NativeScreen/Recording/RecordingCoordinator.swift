@@ -1160,8 +1160,10 @@ public final class RecordingCoordinator {
         var startedEngine: ScreenCaptureEngine?
 
         do {
+            // Desktop windows stay in the list: leaving them out of the list does not leave them out of a display
+            // capture, so the desktop icons are found here and excluded below.
             let shareable = try await SCShareableContent.excludingDesktopWindows(
-                hideDesktopIcons,
+                false,
                 onScreenWindowsOnly: true
             )
             guard !shareable.displays.isEmpty else {
@@ -1174,6 +1176,12 @@ public final class RecordingCoordinator {
             // Only the recording UI stays off camera (it all has `sharingType = .none`). Editor windows are recordable.
             let recordingUIWindowIDs = Set(NSApp.windows.filter { $0.sharingType == .none }.map { UInt32($0.windowNumber) })
             let recordingUIWindows = shareable.windows.filter { recordingUIWindowIDs.contains($0.windowID) }
+            // "Hide Desktop Icons": the Finder draws the icons in its windows below the normal level. The wallpaper
+            // belongs to another process and stays (spec/06 ADR-124).
+            let desktopIconWindows = hideDesktopIcons ? shareable.windows.filter {
+                $0.owningApplication?.bundleIdentifier == "com.apple.finder" && $0.windowLayer < 0
+            } : []
+            let excludedWindows = recordingUIWindows + desktopIconWindows
 
             let filter: SCContentFilter
             let logicalBounds: CGRect
@@ -1222,7 +1230,7 @@ public final class RecordingCoordinator {
                         sourceRect = nil
                     }
                 } else {
-                    filter = SCContentFilter(display: targetDisplay, excludingWindows: recordingUIWindows)
+                    filter = SCContentFilter(display: targetDisplay, excludingWindows: excludedWindows)
                     let screen = NSScreen.screens.first(where: { WindowDiscoveryService.displayID(for: $0) == targetDisplay.displayID })
                     logicalBounds = screen.map { WindowDiscoveryService.quartzFrame(for: $0) }
                         ?? CGRect(x: 0, y: 0, width: targetDisplay.width, height: targetDisplay.height)
@@ -1242,11 +1250,11 @@ public final class RecordingCoordinator {
                 } else {
                     sourceRect = selectedAreaRectQuartz
                 }
-                filter = SCContentFilter(display: targetDisplay, excludingWindows: recordingUIWindows)
+                filter = SCContentFilter(display: targetDisplay, excludingWindows: excludedWindows)
                 logicalBounds = selectedAreaRectQuartz
 
             case .display, .camera: // `.camera` never gets here (`startCameraOnlyRecording`).
-                filter = SCContentFilter(display: targetDisplay, excludingWindows: recordingUIWindows)
+                filter = SCContentFilter(display: targetDisplay, excludingWindows: excludedWindows)
                 let screen = NSScreen.screens.first(where: { WindowDiscoveryService.displayID(for: $0) == targetDisplay.displayID })
                 logicalBounds = screen.map { WindowDiscoveryService.quartzFrame(for: $0) }
                     ?? CGRect(x: 0, y: 0, width: targetDisplay.width, height: targetDisplay.height)
@@ -1842,16 +1850,17 @@ public final class RecordingCoordinator {
             }
             durationMs = min(durationMs, playableMs)
         }
-        writeProjectFiles(
+        let projectURL = writeProjectFiles(
             packageURL: packageURL,
             metadata: RecordingMetadata(durationMs: durationMs, captureTarget: targetMeta, tracks: tracks)
         )
+        activePackageURL = projectURL
 
         guard opensEditor else { return durationMs }
 
         hideRecordingHUD()
 
-        if let session = ProjectWorkspaceStore.shared.openOrFocusProject(at: packageURL) {
+        if let session = ProjectWorkspaceStore.shared.openOrFocusProject(at: projectURL) {
             switch afterRecordingAction {
             case .createProject:
                 break
@@ -1896,7 +1905,10 @@ public final class RecordingCoordinator {
     }
 
     /// Finishes a package: metadata, a new project built from the telemetry, and the in-progress marker removed.
-    private func writeProjectFiles(packageURL: URL, metadata: RecordingMetadata) {
+    /// Returns where the package ends up: a project named after the recorded app gets a folder with that name, so the
+    /// name and the folder match as they do after a rename (`spec/06` ADR-99, ADR-124).
+    @discardableResult
+    private func writeProjectFiles(packageURL: URL, metadata: RecordingMetadata) -> URL {
         let recordingDir = packageURL.appendingPathComponent("recording", isDirectory: true)
         if let data = try? Self.encodedForDisk(metadata) {
             try? data.write(to: recordingDir.appendingPathComponent("metadata.json"), options: .atomic)
@@ -1942,6 +1954,12 @@ public final class RecordingCoordinator {
             try? data.write(to: packageURL.appendingPathComponent("project.json"), options: .atomic)
         }
         try? FileManager.default.removeItem(at: Self.inProgressMarkerURL(in: packageURL))
+
+        guard let target = ProjectPackageName.renamedPackageURL(for: packageURL, name: doc.name),
+              target.path != packageURL.standardizedFileURL.path,
+              (try? FileManager.default.moveItem(at: packageURL, to: target)) != nil
+        else { return packageURL }
+        return target
     }
 
     /// Opens recordings a crash or power loss cut off. The writers finish a fragment every 2 s, so the file plays up
@@ -1967,8 +1985,8 @@ public final class RecordingCoordinator {
                 continue
             }
             metadata.durationMs = playableMs
-            writeProjectFiles(packageURL: packageURL, metadata: metadata)
-            ProjectWorkspaceStore.shared.openOrFocusProject(at: packageURL)?
+            let projectURL = writeProjectFiles(packageURL: packageURL, metadata: metadata)
+            ProjectWorkspaceStore.shared.openOrFocusProject(at: projectURL)?
                 .showToast("Interrupted recording recovered", durationMs: 4000)
         }
     }

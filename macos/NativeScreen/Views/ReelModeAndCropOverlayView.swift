@@ -397,6 +397,7 @@ public struct StandaloneCropWindowView: View {
             }
             .padding(.horizontal, 16)
             .frame(height: 52)
+            .background(HeaderDoubleClickZoomView())
 
             // Center Interactive Crop Area with Rule-of-Thirds Grid & 8 Handles
             GeometryReader { geo in
@@ -593,6 +594,9 @@ public struct StandaloneCropWindowView: View {
             .frame(width: 11, height: 11)
             .overlay(Circle().stroke(Color.white, lineWidth: 2))
             .shadow(color: .black.opacity(0.45), radius: 2)
+            // An 11 pt dot is a hard target, so the grab area is larger than what is drawn.
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .named("cropModalSpace"))
                     .onChanged { value in
@@ -635,7 +639,8 @@ public struct StandaloneCropWindowView: View {
     private func fitSourceFrame(in container: CGSize) -> CGRect {
         let aspect = max(0.2, sourcePixelWidth / max(1.0, sourcePixelHeight))
         let availW = max(120, container.width - 24)
-        let availH = max(120, container.height - 16)
+        // Room above and below for the edge handles' grab areas.
+        let availH = max(120, container.height - 32)
         var w = availW
         var h = w / aspect
         if h > availH {

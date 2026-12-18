@@ -18,6 +18,7 @@ public struct MultiTrackTimelineView: View {
     @State private var verticalScrollOffset: CGFloat = 0.0
     @State private var verticalContentHeight: CGFloat = 180.0
     @State private var horizontalScrollView: NSScrollView?
+    @State private var trackRowFrames = TimelineTrackRowFrames()
     @State private var horizontalScrollObserver = TimelineScrollObserver()
     @State private var verticalScrollObserver = TimelineScrollObserver()
     @State private var lastZoomForAnchor: Double = 1.0
@@ -164,7 +165,7 @@ public struct MultiTrackTimelineView: View {
                         let hasShortcutsTrack = !session.document.captions.shortcutTracks.isEmpty
                         let captionTracks = session.document.captions.captionTracks
 
-                        ScrollViewReader { verticalScrollProxy in
+                        ScrollViewReader { _ in
                             ScrollView(.vertical, showsIndicators: false) {
                                 HStack(alignment: .top, spacing: 0) {
                                     // B1. FIXED LEFT TRACK LABELS COLUMN
@@ -182,7 +183,7 @@ public struct MultiTrackTimelineView: View {
                                         }
                                         .padding(.leading, 14)
                                         .frame(width: labelColumnWidth, height: clipRowHeight, alignment: .leading)
-                                        .id("track_clip")
+                                        .timelineTrackRow("track_clip", frames: trackRowFrames)
 
                                         let zoomHidden = session.document.timeline.isZoomTrackHidden
                                         HStack(spacing: 6) {
@@ -206,7 +207,7 @@ public struct MultiTrackTimelineView: View {
                                         .frame(width: labelColumnWidth, height: zoomRowHeight, alignment: .leading)
                                         .contentShape(Rectangle())
                                         .contextMenu { trackLabelMenu(isHidden: zoomHidden, toggle: { session.toggleZoomTrackVisibility() }) }
-                                        .id("track_zoom")
+                                        .timelineTrackRow("track_zoom", frames: trackRowFrames)
 
                                         if hasCameraLayoutsTrack {
                                             let layoutsHidden = session.document.timeline.isCameraLayoutsTrackHidden
@@ -236,7 +237,7 @@ public struct MultiTrackTimelineView: View {
                                                     session.deleteTimelineTrack(.cameraLayouts, displayName: "Layouts")
                                                 }
                                             }
-                                            .id("track_camera_layouts")
+                                            .timelineTrackRow("track_camera_layouts", frames: trackRowFrames)
                                         }
 
                                         ForEach(session.document.timeline.maskTracks) { track in
@@ -267,7 +268,7 @@ public struct MultiTrackTimelineView: View {
                                                     session.deleteTimelineTrack(.mask(id: track.id), displayName: track.name)
                                                 }
                                             }
-                                            .id("track_mask_\(track.id)")
+                                            .timelineTrackRow("track_mask_\(track.id)", frames: trackRowFrames)
                                         }
 
                                         ForEach(session.document.timeline.annotationTracks) { track in
@@ -299,7 +300,7 @@ public struct MultiTrackTimelineView: View {
                                                     session.deleteTimelineTrack(.annotation(id: track.id), displayName: track.name)
                                                 }
                                             }
-                                            .id("track_annotation_\(track.id)")
+                                            .timelineTrackRow("track_annotation_\(track.id)", frames: trackRowFrames)
                                         }
 
                                         if hasVoiceoversTrack {
@@ -384,7 +385,7 @@ public struct MultiTrackTimelineView: View {
                                                         session.deleteTimelineTrack(.shortcut(id: sTrack.id), displayName: name)
                                                     }
                                                 }
-                                                .id("track_shortcut_\(sTrack.id)")
+                                                .timelineTrackRow("track_shortcut_\(sTrack.id)", frames: trackRowFrames)
                                             }
                                         }
 
@@ -426,7 +427,7 @@ public struct MultiTrackTimelineView: View {
                                                     session.deleteTimelineTrack(.caption(id: track.id), displayName: track.name)
                                                 }
                                             }
-                                            .id("track_caption_\(track.id)")
+                                            .timelineTrackRow("track_caption_\(track.id)", frames: trackRowFrames)
                                         }
                                     }
                                     .padding(.vertical, 8)
@@ -598,14 +599,16 @@ public struct MultiTrackTimelineView: View {
                                     }
                                     .onTimelineScrollChange(of: \.contentOffset.x, action: applyHorizontalScroll)
                                 }
+                                .coordinateSpace(name: TimelineTrackRowFrames.space)
                             }
                             .onTimelineScrollChange(of: \.self, action: applyVerticalScroll)
                             .onChange(of: session.scrollToTrackRevision) { _, _ in
                                 guard let targetId = session.scrollToTrackTargetId else { return }
-                                DispatchQueue.main.async {
-                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                        verticalScrollProxy.scrollTo(targetId, anchor: .bottom)
-                                    }
+                                // A track made by the same edit (a paste that needed a new track) has no row until the
+                                // next layout pass. `ScrollViewReader.scrollTo` does not move this scroll view, so the
+                                // enclosing `NSScrollView` is scrolled to the row's recorded frame instead.
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                                    scrollTrackRowIntoView(targetId)
                                 }
                             }
                         }
@@ -746,6 +749,30 @@ public struct MultiTrackTimelineView: View {
 
     private func applyHorizontalScroll(_ offsetX: CGFloat) {
         horizontalScrollOffset = max(0, offsetX)
+    }
+
+    /// Scrolls the track list just enough to show the row with `id` (no move when it is already in view).
+    private func scrollTrackRowIntoView(_ id: String) {
+        guard let row = trackRowFrames.frames[id],
+              let scrollView = horizontalScrollView?.superview?.enclosingScrollView,
+              let document = scrollView.documentView else { return }
+        let clip = scrollView.contentView
+        let visible = clip.bounds
+        var y = visible.minY
+        if row.maxY > visible.maxY {
+            y = row.maxY - visible.height + 8
+        } else if row.minY < visible.minY {
+            y = row.minY - 8
+        }
+        y = max(0, min(document.frame.height - visible.height, y))
+        guard abs(y - visible.minY) > 0.5 else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            context.allowsImplicitAnimation = true
+            clip.animator().setBoundsOrigin(NSPoint(x: visible.minX, y: y))
+        } completionHandler: {
+            scrollView.reflectScrolledClipView(clip)
+        }
     }
 
     private func applyVerticalScroll(_ geometry: TimelineScrollGeometry) {
@@ -4351,5 +4378,28 @@ private struct TimelineSnapGuideOverlayView: View {
                     .offset(x: x - 0.5)
             }
         }
+    }
+}
+
+/// Where each track's label row sits in the timeline's scrolling content, for `scrollTrackRowIntoView`. A plain class,
+/// so recording a frame does not redraw the timeline.
+final class TimelineTrackRowFrames {
+    static let space = "timelineVerticalContent"
+    var frames: [String: CGRect] = [:]
+}
+
+private extension View {
+    /// The row's scroll id, and its frame in the scrolling content.
+    func timelineTrackRow(_ id: String, frames: TimelineTrackRowFrames) -> some View {
+        self
+            .id(id)
+            .background(
+                GeometryReader { proxy in
+                    let frame = proxy.frame(in: .named(TimelineTrackRowFrames.space))
+                    Color.clear
+                        .onAppear { frames.frames[id] = frame }
+                        .onChange(of: frame) { _, new in frames.frames[id] = new }
+                }
+            )
     }
 }

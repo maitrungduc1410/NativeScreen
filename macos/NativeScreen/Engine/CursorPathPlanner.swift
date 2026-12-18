@@ -11,7 +11,7 @@ import Foundation
 ///
 /// Everything here works in capture points (logical pixels), in playback milliseconds of one continuous run.
 enum CursorPathPlanner {
-    struct Settings {
+    struct Settings: Equatable {
         var groupGapMs = 100.0
         var mergeGapMs = 400.0
         var maxLeadMs = 600.0
@@ -36,11 +36,39 @@ enum CursorPathPlanner {
         static let cursorImage = 6.0
     }
 
-    struct PathPoint: Sendable { var t: Double; var x: Double; var y: Double }
-    struct SyncPoint: Sendable { var t: Double; var tolerance: Double }
+    struct PathPoint: Sendable, Equatable { var t: Double; var x: Double; var y: Double }
+    struct SyncPoint: Sendable, Equatable { var t: Double; var tolerance: Double }
+
+    private struct PlanInputs: Equatable {
+        let points: [PathPoint]
+        let syncPoints: [SyncPoint]
+        let spring: SpringConfig
+        let durationMs: Double
+        let settings: Settings
+    }
+
+    /// Recent plans, newest last. Planning is the slow part of a cursor rebuild (about 50 ms for a 15 s recording in
+    /// Release, over a second in Debug), but most edits that rebuild the cursor (hide, rotation, hide when idle, undo
+    /// and redo, toggling a setting back) leave the planner's inputs as they were.
+    private static var recentPlans: [(inputs: PlanInputs, plan: PlannedCursorPath)] = []
+    private static let recentPlanLimit = 4
 
     static func plan(points: [PathPoint], syncPoints: [SyncPoint], spring: SpringConfig, durationMs: Double,
                      settings: Settings = .standard) -> PlannedCursorPath {
+        let inputs = PlanInputs(points: points, syncPoints: syncPoints, spring: spring, durationMs: durationMs, settings: settings)
+        if let index = recentPlans.lastIndex(where: { $0.inputs == inputs }) {
+            let hit = recentPlans.remove(at: index)
+            recentPlans.append(hit)
+            return hit.plan
+        }
+        let result = computePlan(points: points, syncPoints: syncPoints, spring: spring, durationMs: durationMs, settings: settings)
+        recentPlans.append((inputs, result))
+        if recentPlans.count > recentPlanLimit { recentPlans.removeFirst(recentPlans.count - recentPlanLimit) }
+        return result
+    }
+
+    private static func computePlan(points: [PathPoint], syncPoints: [SyncPoint], spring: SpringConfig, durationMs: Double,
+                                    settings: Settings) -> PlannedCursorPath {
         let path = Path(points)
         let simulation = Simulation(path: path, spring: spring)
         let start = min(0, path.startMs)

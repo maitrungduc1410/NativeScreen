@@ -754,7 +754,8 @@ public enum LocalOnDeviceMediaIntelligence {
             let cmTime = CMTime(seconds: sampleMs / 1000.0, preferredTimescale: 600)
             guard let (cgImage, _) = try? await generator.image(at: cmTime) else { continue }
 
-            let detectedRects = recognizeSensitiveRectsInCGImage(cgImage, customPhrases: cleanedPhrases)
+            let detectedRects = await recognizeSensitiveBoxes(in: cgImage, customPhrases: cleanedPhrases)
+                .map { Rect01(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height).clamped() }
             let spanStart = max(0.0, sampleMs - stepMs * 0.55)
             let spanEnd = min(totalMs, sampleMs + stepMs * 0.65)
             for rect in detectedRects {
@@ -795,7 +796,9 @@ public enum LocalOnDeviceMediaIntelligence {
         return mergedMasks
     }
 
-    private static func recognizeSensitiveRectsInCGImage(_ cgImage: CGImage, customPhrases: [String]) -> [Rect01] {
+    /// Sensitive text boxes in one frame, top-left `[0, 1]`. Text recognition takes long enough per frame to stall the
+    /// editor, so it runs off the main thread (spec/06 ADR-124).
+    @concurrent private nonisolated static func recognizeSensitiveBoxes(in cgImage: CGImage, customPhrases: [String]) async -> [CGRect] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
@@ -804,7 +807,7 @@ public enum LocalOnDeviceMediaIntelligence {
         try? handler.perform([request])
         guard let observations = request.results else { return [] }
 
-        var results: [Rect01] = []
+        var results: [CGRect] = []
         for obs in observations {
             guard let candidate = obs.topCandidates(1).first else { continue }
             let rawText = candidate.string
@@ -844,14 +847,14 @@ public enum LocalOnDeviceMediaIntelligence {
                 let w = min(1.0 - x, Double(box.width + padX * 2.0))
                 let h = min(1.0 - y, Double(box.height + padY * 2.0))
                 if w >= 0.015 && h >= 0.010 {
-                    results.append(Rect01(x: x, y: y, width: w, height: h).clamped())
+                    results.append(CGRect(x: x, y: y, width: w, height: h))
                 }
             }
         }
         return results
     }
 
-    private static let sensitiveRegexPatterns: [String] = [
+    private nonisolated static let sensitiveRegexPatterns: [String] = [
         // Email addresses
         "[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",
         // OpenAI / Anthropic / Stripe / GitHub / Google / AWS / Slack keys & tokens
@@ -876,6 +879,14 @@ public enum LocalOnDeviceMediaIntelligence {
                 isAutoSensitiveMask: true
             )
         ]
+    }
+
+    /// Face boxes in one frame, in Vision's bottom-left `[0, 1]`, found off the main thread.
+    @concurrent private nonisolated static func detectFaceBoxes(in cgImage: CGImage) async -> [CGRect] {
+        let request = VNDetectFaceRectanglesRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        try? handler.perform([request])
+        return (request.results ?? []).map(\.boundingBox)
     }
 
     /// Scans sampled frames of `videoURL` 100% locally on-device using `VNDetectFaceRectanglesRequest`
@@ -913,16 +924,13 @@ public enum LocalOnDeviceMediaIntelligence {
             let cmTime = CMTime(seconds: sampleMs / 1000.0, preferredTimescale: 600)
             guard let (cgImage, _) = try? await generator.image(at: cmTime) else { continue }
 
-            let request = VNDetectFaceRectanglesRequest()
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try? handler.perform([request])
-            guard let faces = request.results, !faces.isEmpty else { continue }
+            let faces = await detectFaceBoxes(in: cgImage)
+            guard !faces.isEmpty else { continue }
 
             let spanStart = max(0.0, sampleMs - stepMs * 0.55)
             let spanEnd = min(totalMs, sampleMs + stepMs * 0.65)
 
-            for face in faces {
-                let box = face.boundingBox
+            for box in faces {
                 let padX: CGFloat = box.width * 0.14
                 let padY: CGFloat = box.height * 0.18
                 let x = max(0.0, Double(box.minX - padX))

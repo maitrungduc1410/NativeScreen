@@ -1930,7 +1930,8 @@ private struct CaptionHitTargetsView: View {
     }
 }
 
-private struct HeaderDoubleClickZoomView: NSViewRepresentable {
+/// Drags the window, and zooms it on a double click, from a header row with no title bar behind it.
+struct HeaderDoubleClickZoomView: NSViewRepresentable {
     func makeNSView(context: Context) -> HeaderDragAndZoomNSView {
         HeaderDragAndZoomNSView()
     }

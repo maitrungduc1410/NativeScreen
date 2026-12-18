@@ -2260,3 +2260,35 @@ switch to the other editor until the export ended.
   screen and did not connect it to "Inset", which is on in the default look. Only the label changed: the project field
   is still `frameStyle.inset`. The old keys `Inset` and `Add inset around the screen.` stay in the catalog until
   Windows uses the new ones.
+
+## 124. ADR-124: Editor Stalls, Pasted Tracks in View, Crop Handles, Recording Folder Names, Hide Desktop Icons
+
+- **Cursor settings no longer re-plan the cursor path when the path does not change.** Every cursor edit, undo and redo
+  rebuilt the playback trajectory, and `CursorPathPlanner.plan` (the spring path search) took about 60 ms per 15 s of
+  recording in Release and over a second in Debug, on the main thread. Hide cursor, Hide when idle, rotation and tilt
+  do not change the path. `plan` now keeps its last 4 results keyed by every input (points, sync points, spring,
+  duration, settings), so those edits and undo or redo back to a known state cost 3 to 20 ms. A setting that changes
+  the path (spring, loop, shake threshold) still plans once, about 60 ms. Moving the planner off the main thread would
+  need its model types out of the main actor, which is a larger change.
+- **Hide sensitive data and Hide faces scan off the main thread.** Text recognition and face detection ran inside the
+  main-actor scan loop, a few hundred ms per sampled frame. Only the Vision work moved, into `@concurrent` helpers that
+  return plain `CGRect`s, so no model type leaves the main actor. Checked with a scan that found 4 masks while
+  `get_status` was polled every 20 ms: the slowest answer was 31 ms.
+- **A track made by a paste scrolls into view.** `ScrollViewReader.scrollTo` did not move the timeline's vertical
+  scroll view, for new or existing rows. Each track label records its frame, and the enclosing `NSScrollView` is
+  scrolled just enough to show the row, one layout pass after the edit. Pasting a zoom range scrolls to the zoom track
+  too.
+- **Background audio genre follows the track.** The genre chips are only a filter kept in view state. Undo or redo to a
+  track the shown genre does not list left no track selected; the genre now switches to one that lists it.
+- **Delete Mask Region** uses the 36 pt full-width button style of the inspector.
+- **Crop window handles.** The window was movable by its background, so dragging a handle near the top moved the
+  window. Only the header row moves it now, handles have a 24 pt grab area, and the image keeps 16 pt above and below.
+- **A recording named after its app gets a folder with that name.** A window recording takes the app's name ("Claude")
+  but kept the folder "Recording <date>", so name and folder differed until a rename (ADR-99). The finished package now
+  moves to `ProjectPackageName.renamedPackageURL` (so "Claude 2" when "Claude" exists), after the in-progress marker is
+  gone; recovery of an interrupted recording does the same.
+- **Hide Desktop Icons works.** It only passed `excludingDesktopWindows` to `SCShareableContent`, which leaves desktop
+  windows out of the list but not out of a display capture. The list now keeps them, and the Finder's windows below the
+  normal level (the icons, at the desktop icon level) are excluded from display and area captures. The wallpaper
+  belongs to another process and stays. Hide Dock Icon works as designed: it keeps the Dock icon while an editor window
+  is open, because the editor needs the menu bar.

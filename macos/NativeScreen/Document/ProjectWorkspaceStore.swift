@@ -313,7 +313,9 @@ public final class ProjectWorkspaceStore: NSObject, NSWindowDelegate {
         cropWin.titleVisibility = .hidden
         cropWin.titlebarAppearsTransparent = true
         cropWin.backgroundColor = .surface(red: 0.19, green: 0.19, blue: 0.23)
-        cropWin.isMovableByWindowBackground = true
+        // The crop box and its handles fill the window, so a background drag would move the window instead of
+        // resizing the crop. The header row still moves it (spec/06 ADR-124).
+        cropWin.isMovableByWindowBackground = false
 
         let toolbar = NSToolbar(identifier: "NativeScreenCropToolbar-\(session.id.uuidString)")
         toolbar.showsBaselineSeparator = false

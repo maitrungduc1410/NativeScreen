@@ -2480,6 +2480,7 @@ public final class ProjectSession: Identifiable {
                     doc.timeline.zooms.sort { $0.sourceStartMs < $1.sourceStartMs }
                     selectedZoomId = newZoom.id
                 }
+                scrollToTimelineTrack("track_zoom")
                 showToast("Zoom range settings pasted")
             }
             return

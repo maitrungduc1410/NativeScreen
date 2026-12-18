@@ -27,6 +27,14 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-18, ADR-124: Editor stalls, pasted tracks in view, crop handles, recording folder names, Hide Desktop Icons (macOS done, Windows to check)
+
+### Writer (macOS)
+- **Scope:** `CursorPathPlanner.plan` caches its last 4 plans by input, so cursor edits that do not change the path (Hide cursor, Hide when idle, rotation, tilt) and undo/redo no longer re-plan. Sensitive data and face scans run Vision off the main thread. The timeline scrolls a pasted segment's new track into view. Background audio genre follows the selected track after undo/redo. Delete Mask Region is 36 pt like the other buttons. Crop window: only the header moves the window, handles have a 24 pt grab area. A recording named after its app moves its folder to that name. Hide Desktop Icons now excludes the Finder's desktop icon windows from the capture.
+- **Built on macOS:** `NativeScreen` (Debug, Release) and `NativeScreen AppStore`.
+- **Checked (Release, 15 s recording):** Hide cursor 3 to 20 ms (was 55 to 78), a path-changing setting about 60 ms. Sensitive data scan found 4 masks while the main thread never stalled more than 31 ms. Paste onto a 12th mask track scrolled to it. Lo-Fi, Commercial, back to Lo-Fi, undo: Commercial and its track selected again. Top and corner crop handles resize, the header still drags the window. Not checked with a real recording: the folder rename and Hide Desktop Icons (the test build has no screen recording permission).
+- **Windows, please check:** (1) `RecordingPackage.cs` line 60 names a window recording after its app while the folder stays `Recording <date>`: rename the package to `ProjectStore.RenamedPackagePath` when the recording finishes, like macOS. (2) Does Hide desktop icons actually hide them in a screen recording? (3) Toggle Hide cursor or a cursor rotation setting on a long recording, and run Hide sensitive data: does the editor stall? (4) Paste a segment that needs a new track when the timeline is scrolled: does the new track come into view? (5) Background audio: pick a Commercial track, switch the genre to Lo-Fi and pick one, undo: is the Commercial track shown as selected?
+
 ## 2026-12-18, ADR-123: Pasted masks take a free track, missing recent projects leave the list, Inset is Border (macOS done, Windows to check)
 
 ### Writer (macOS)
