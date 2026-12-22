@@ -87,7 +87,7 @@ extension ProjectSession {
     }
 
     /// A new item placed in the middle of what is visible at `sourceMs`, so it lands on screen even when zoomed in.
-    private func newAnnotation(kind: AnnotationKind, sourceStartMs: Double, sourceEndMs: Double) -> AnnotationItem {
+    private func newAnnotation(kind: AnnotationKind, sourceStartMs: Double, sourceEndMs: Double, highlight: Bool = false) -> AnnotationItem {
         let transform = canvasTransform(atSourceMs: sourceStartMs, canvasSize: CGSize(width: 1000, height: 1000 / max(0.1, outputCanvasAspect)))
         let visible = transform.visibleScreenRect
         func source(_ fx: CGFloat, _ fy: CGFloat) -> Point01 {
@@ -157,17 +157,22 @@ extension ProjectSession {
         case .rectangle, .ellipse:
             let center = clickCanvas.map { CGPoint(x: ($0.x - visible.minX) / max(1, visible.width), y: ($0.y - visible.minY) / max(1, visible.height)) }
                 ?? CGPoint(x: 0.5, y: 0.5)
-            let a = source(center.x - 0.12, center.y - 0.08)
-            let b = source(center.x + 0.12, center.y + 0.08)
+            // A highlight is a band about one line of text tall.
+            let halfHeight = highlight ? 0.025 : 0.08
+            let a = source(center.x - 0.12, center.y - halfHeight)
+            let b = source(center.x + 0.12, center.y + halfHeight)
             return AnnotationItem(
                 sourceStartMs: sourceStartMs,
                 sourceEndMs: sourceEndMs,
                 kind: kind,
                 position01: Point01(x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5),
                 size01: Size01(width: AnnotationItem.clampedSize(abs(b.x - a.x)), height: AnnotationItem.clampedSize(abs(b.y - a.y))),
+                cornerRatio: highlight ? AnnotationItem.highlightCornerRatio : 0.012,
+                highlighter: highlight,
+                color: highlight ? AnnotationItem.defaultHighlightColor : nil,
                 enter: .draw,
                 exit: .fade,
-                animationMs: 400
+                animationMs: highlight ? 450 : 400
             )
         case .step:
             return AnnotationItem(
@@ -208,18 +213,27 @@ extension ProjectSession {
     }
 
     public func addAnnotationAtPlayhead(kind: AnnotationKind) {
+        addAnnotationAtPlayhead(kind: kind, highlight: false)
+    }
+
+    /// A see-through marker band (a rectangle with `highlighter` on) that sweeps on from the left.
+    public func addHighlightAtPlayhead() {
+        addAnnotationAtPlayhead(kind: .rectangle, highlight: true)
+    }
+
+    private func addAnnotationAtPlayhead(kind: AnnotationKind, highlight: Bool) {
         isPlaying = false
         let bounds = annotationSourceBounds
         let srcMs = committedSourceTimeMs
         let end = min(bounds.end, srcMs + 3000.0)
         let start = max(bounds.start, min(srcMs, end - 1000.0))
         guard end - start >= AnnotationItem.minDurationMs else { return }
-        insertAnnotation(newAnnotation(kind: kind, sourceStartMs: start, sourceEndMs: end))
+        insertAnnotation(newAnnotation(kind: kind, sourceStartMs: start, sourceEndMs: end, highlight: highlight))
     }
 
     /// Adds an item over `sourceStartMs...sourceEndMs` on the first track free then (a new track if none).
-    public func addAnnotationInTimeRange(kind: AnnotationKind, sourceStartMs: Double, sourceEndMs: Double) {
-        insertAnnotation(newAnnotation(kind: kind, sourceStartMs: sourceStartMs, sourceEndMs: sourceEndMs))
+    public func addAnnotationInTimeRange(kind: AnnotationKind, sourceStartMs: Double, sourceEndMs: Double, highlight: Bool = false) {
+        insertAnnotation(newAnnotation(kind: kind, sourceStartMs: sourceStartMs, sourceEndMs: sourceEndMs, highlight: highlight))
     }
 
     /// Adds an item in an empty span of a track (the `+` shown when hovering a track). It copies the kind and look of

@@ -7704,6 +7704,35 @@ extension InspectorSidebarView {
                 .accessibilityLabel(Text(title.localizedUI))
             }
         }
+        func directionPicker(_ title: String, _ keyPath: WritableKeyPath<AnnotationItem, AnnotationDirection>) -> some View {
+            HStack {
+                label(title)
+                Spacer()
+                Picker("", selection: binding(keyPath)) {
+                    ForEach(AnnotationDirection.allCases) { direction in
+                        Image(systemName: direction.systemImage)
+                            .accessibilityLabel(Text(direction.title.localizedUI))
+                            .help(Text(direction.title.localizedUI))
+                            .tag(direction)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel(Text(title.localizedUI))
+            }
+        }
+        func lengthSlider(_ title: String, get: @escaping (AnnotationItem) -> Double, set: @escaping (inout AnnotationItem, Double) -> Void) -> some View {
+            coalescedSlider(
+                title: title,
+                value: Binding(
+                    get: { get(session.annotation(id: id) ?? item) },
+                    set: { v in session.updateAnnotation(id: id) { set(&$0, AnnotationItem.clampedAnimation(v)) } }
+                ),
+                range: 0...1500,
+                defaultValue: 250
+            )
+        }
 
         return VStack(alignment: .leading, spacing: 20) {
             Button {
@@ -7856,18 +7885,25 @@ extension InspectorSidebarView {
                 )
             case .rectangle, .ellipse:
                 colorRow("Color", \.color)
-                coalescedSlider(
-                    title: "Thickness",
-                    value: scaled(\.strokeRatio, by: 1000, clamp: AnnotationItem.clampedStroke),
-                    range: 2...30,
-                    defaultValue: 7
-                )
-                coalescedSlider(
-                    title: "Fill",
-                    value: scaled(\.fillOpacity, by: 100, clamp: { min(1, max(0, $0)) }),
-                    range: 0...100,
-                    defaultValue: 0
-                )
+                if item.kind == .rectangle {
+                    Toggle("Highlighter", isOn: binding(\.highlighter))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                if !(item.kind == .rectangle && item.highlighter) {
+                    coalescedSlider(
+                        title: "Thickness",
+                        value: scaled(\.strokeRatio, by: 1000, clamp: AnnotationItem.clampedStroke),
+                        range: 2...30,
+                        defaultValue: 7
+                    )
+                    coalescedSlider(
+                        title: "Fill",
+                        value: scaled(\.fillOpacity, by: 100, clamp: { min(1, max(0, $0)) }),
+                        range: 0...100,
+                        defaultValue: 0
+                    )
+                }
                 if item.kind == .rectangle {
                     coalescedSlider(
                         title: "Corner radius",
@@ -7987,17 +8023,59 @@ extension InspectorSidebarView {
 
             VStack(alignment: .leading, spacing: 10) {
                 animationPicker("Appear", \.enter)
+                if item.enter == .slide {
+                    directionPicker("From", \.enterFrom)
+                }
                 animationPicker("Disappear", \.exit)
+                if item.exit == .slide {
+                    directionPicker("Toward", \.exitTo)
+                }
+                if item.kind == .text, item.enter == .typewriter || item.exit == .typewriter {
+                    HStack {
+                        label("Type by")
+                        Spacer()
+                        Picker("", selection: binding(\.typewriterUnit)) {
+                            ForEach(AnnotationTypewriterUnit.allCases) { unit in
+                                Text(unit.title.localizedUI).tag(unit)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel(Text("Type by"))
+                    }
+                }
                 if item.enter != .none || item.exit != .none {
-                    coalescedSlider(
-                        title: "Animation length (ms)",
-                        value: Binding(
-                            get: { session.annotation(id: id)?.animationMs ?? item.animationMs },
-                            set: { v in session.updateAnnotation(id: id) { $0.animationMs = AnnotationItem.clampedAnimation(v) } }
-                        ),
-                        range: 0...1500,
-                        defaultValue: 250
-                    )
+                    if item.exitMs == nil {
+                        lengthSlider("Animation length (ms)", get: \.animationMs) { $0.animationMs = $1 }
+                    } else {
+                        if item.enter != .none {
+                            lengthSlider("Appear length (ms)", get: \.animationMs) { $0.animationMs = $1 }
+                        }
+                        if item.exit != .none {
+                            lengthSlider("Disappear length (ms)", get: \.resolvedExitMs) { $0.exitMs = $1 }
+                        }
+                    }
+                    if item.enter != .none, item.exit != .none {
+                        Toggle("Separate lengths", isOn: Binding(
+                            get: { (session.annotation(id: id) ?? item).exitMs != nil },
+                            set: { on in session.updateAnnotation(id: id) { $0.exitMs = on ? $0.animationMs : nil } }
+                        ))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                    }
+                    HStack {
+                        label("Easing")
+                        Spacer()
+                        Picker("", selection: binding(\.easing)) {
+                            ForEach(AnnotationEasing.allCases) { easing in
+                                Text(easing.title.localizedUI).tag(easing)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel(Text("Easing"))
+                    }
                 }
             }
 

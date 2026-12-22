@@ -501,6 +501,10 @@ Below is the canonical structure of `project.json` at the root of `MyDemo.native
         "enter": "fade",
         "exit": "fade",
         "animationMs": 250.0,
+        "enterFrom": "left",
+        "exitTo": "right",
+        "easing": "standard",
+        "typewriterUnit": "character",
         "disabled": false
       }
     ]
@@ -508,7 +512,7 @@ Below is the canonical structure of `project.json` at the root of `MyDemo.native
 ]
 ```
 
-- `kind`: `text` (draws `text` in a box centered on `position01`), `arrow` (from `from01` to `to01`), `rectangle` or `ellipse` (sized by `size01` around `position01`, in the same units as the points, so a screen-pinned shape zooms with what it frames), `step` (a numbered badge at `position01`, `fontSizeRatio` setting its size), `image` (the file at `imagePath`, relative to the package and copied into `assets/annotations/`, `maxWidthRatio` of the frame wide at its own aspect, `cornerRatio` rounding its corners), or `pen` (a freehand stroke: `points01` inside its `size01` box around `position01`, 0...1 from the box's top left, `pointTimesMs` one per point in ms after the first, `strokeStarts` the indices where the pen went down again, `highlighter` for a wide see-through marker). Steps are numbered 1, 2, 3... by `sourceStartMs`, then by layer, skipping disabled items and hidden tracks.
+- `kind`: `text` (draws `text` in a box centered on `position01`), `arrow` (from `from01` to `to01`), `rectangle` or `ellipse` (sized by `size01` around `position01`, in the same units as the points, so a screen-pinned shape zooms with what it frames), `step` (a numbered badge at `position01`, `fontSizeRatio` setting its size), `image` (the file at `imagePath`, relative to the package and copied into `assets/annotations/`, `maxWidthRatio` of the frame wide at its own aspect, `cornerRatio` rounding its corners), or `pen` (a freehand stroke: `points01` inside its `size01` box around `position01`, 0...1 from the box's top left, `pointTimesMs` one per point in ms after the first, `strokeStarts` the indices where the pen went down again, `highlighter` for a wide see-through marker). A `rectangle` with `highlighter` is a highlight: a see-through band in `color` with no outline (`strokeRatio` and `fillOpacity` unused) whose `draw` sweeps on from its left edge; `Add annotation > Highlight` makes one. Steps are numbered 1, 2, 3... by `sourceStartMs`, then by layer, skipping disabled items and hidden tracks.
 - Layers: the first track draws on top. Moving an item up or down a layer moves it to the neighboring track when that track is free at its time, or to a new track inserted next to it.
 - `rotationDegrees`: clockwise about the center, `-180...180`. Arrows ignore it.
 - `keyframes`: optional `{ sourceMs, position01, from01, to01, size01, rotationDegrees }` sorted by time. With any, they replace the item's own geometry: it holds the first before it and the last after it, and eases between neighbors with smoothstep (rotation the shorter way round). Moving an item in time moves its keyframes; splitting gives each half a keyframe at the cut.
@@ -516,7 +520,11 @@ Below is the canonical structure of `project.json` at the root of `MyDemo.native
 - `anchor`: `screen` points are in full-frame recording coordinates, the same as masks, so the item follows zoom, pan, crop and layout. `canvas` points are 0...1 of the output frame.
 - Sizes are shares of the output frame, never of the zoomed recording: `fontSizeRatio` and `strokeRatio` of its shorter side, `maxWidthRatio` (where lines wrap) of its width. A zoom moves an item but does not enlarge it.
 - `bend` moves the arrow's middle sideways by that share of its length, to the left of the direction of travel when positive (`-0.8...0.8`).
-- `enter` and `exit`: `none`, `fade`, `pop` (from 60% scale, overshooting on the way in), `rise` (from below on the way in, upward on the way out), `slide` (from the left on the way in, to the right on the way out), `draw` (the line draws on and off; other kinds fade instead) or `typewriter` (text appears one character at a time and is erased on the way out; other kinds fade instead), each lasting `animationMs`, capped at half the item.
+- `enter` and `exit`: `none`, `fade`, `pop` (from 60% scale, overshooting on the way in), `rise` (from below on the way in, upward on the way out), `slide` (from the left on the way in, to the right on the way out), `draw` (the line draws on and off; other kinds fade instead) or `typewriter` (text appears one character at a time, or one word at a time with `typewriterUnit: word`, and is erased on the way out; other kinds fade instead).
+- `animationMs` is the enter's length, and the exit's when `exitMs` is absent; `exitMs` (optional, 0...1500) gives the exit its own length. When both together are longer than the item they shrink in proportion (one length: each capped at half the item).
+- `enterFrom` and `exitTo` (`left`, `right`, `top`, `bottom`; default `left` and `right`) set where a `slide` comes from and goes to.
+- `easing`: `standard` (each animation's own curve), `linear`, `smooth`, `easeOut` or `overshoot` (`spec/07` Pass 3B).
+- `enterFrom`, `exitTo`, `easing` and `typewriterUnit` read an unknown value as the default, so a later value does not fail the project.
 - Ranges on load: `fontSizeRatio` 0.015...0.2, `maxWidthRatio` 0.1...1, `strokeRatio` 0.002...0.03, `animationMs` 0...1500, each side of `size01` 0.01...1.5. Missing fields take the defaults above (text color `#FFFFFF`).
 
 ### Caption tracks

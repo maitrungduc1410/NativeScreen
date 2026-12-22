@@ -531,13 +531,16 @@ public struct ProjectEditorWindowView: View {
                                         isShowingAnnotationPopover.toggle()
                                     }
                                     .popover(isPresented: $isShowingAnnotationPopover, arrowEdge: .trailing) {
-                                        AnnotationKindPopoverView { kind in
+                                        AnnotationKindPopoverView { choice in
                                             isShowingAnnotationPopover = false
-                                            if kind == .image {
+                                            switch choice {
+                                            case .highlight:
+                                                session.addHighlightAtPlayhead()
+                                            case .kind(.image):
                                                 if let url = AnnotationImagePicker.chooseImage() {
                                                     session.addImageAnnotation(from: url)
                                                 }
-                                            } else {
+                                            case .kind(let kind):
                                                 session.addAnnotationAtPlayhead(kind: kind)
                                             }
                                         }
@@ -2363,6 +2366,9 @@ private struct CommandMenuOverlayView: View {
         items.append(EditorCommandItem(id: "addRectangleAnnotation", group: "Annotations", title: "Add rectangle", icon: "rectangle") {
             session.addAnnotationAtPlayhead(kind: .rectangle)
         })
+        items.append(EditorCommandItem(id: "addHighlightAnnotation", group: "Annotations", title: "Add highlight", icon: "highlighter") {
+            session.addHighlightAtPlayhead()
+        })
         items.append(EditorCommandItem(id: "addEllipseAnnotation", group: "Annotations", title: "Add ellipse", icon: "circle") {
             session.addAnnotationAtPlayhead(kind: .ellipse)
         })
@@ -3619,28 +3625,55 @@ private struct QuickDockPickerList<Item: Identifiable & Hashable>: View {
     }
 }
 
-/// The kinds of annotation. Picking one adds it at the playhead.
-private struct AnnotationKindPopoverView: View {
-    let onPick: (AnnotationKind) -> Void
+/// What the Add annotation list offers: the kinds, plus Highlight (a rectangle with `highlighter` on).
+private enum AnnotationAddChoice: Hashable, Identifiable {
+    case kind(AnnotationKind)
+    case highlight
 
-    private static func detail(_ kind: AnnotationKind) -> String {
-        switch kind {
-        case .text: return "A label or callout"
-        case .arrow: return "Points at something"
-        case .rectangle: return "Frames an area"
-        case .ellipse: return "Circles an area"
-        case .step: return "A numbered badge"
-        case .image: return "A logo or a picture"
-        case .pen: return "A freehand stroke"
+    var id: Self { self }
+
+    static let all: [AnnotationAddChoice] = AnnotationKind.allCases.filter(\.isAddable).flatMap { kind -> [AnnotationAddChoice] in
+        kind == .rectangle ? [.kind(kind), .highlight] : [.kind(kind)]
+    }
+
+    var systemImage: String {
+        switch self {
+        case .kind(let kind): return kind.systemImage
+        case .highlight: return "highlighter"
         }
     }
 
+    var title: String {
+        switch self {
+        case .kind(let kind): return kind.title
+        case .highlight: return "Highlight"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .kind(.text): return "A label or callout"
+        case .kind(.arrow): return "Points at something"
+        case .kind(.rectangle): return "Frames an area"
+        case .kind(.ellipse): return "Circles an area"
+        case .kind(.step): return "A numbered badge"
+        case .kind(.image): return "A logo or a picture"
+        case .kind(.pen): return "A freehand stroke"
+        case .highlight: return "Marks a line of text"
+        }
+    }
+}
+
+/// The kinds of annotation. Picking one adds it at the playhead.
+private struct AnnotationKindPopoverView: View {
+    let onPick: (AnnotationAddChoice) -> Void
+
     var body: some View {
         QuickDockPickerList(
-            items: AnnotationKind.allCases.filter(\.isAddable),
+            items: AnnotationAddChoice.all,
             icon: \.systemImage,
             title: { $0.title.localizedUI },
-            detail: { Self.detail($0).localizedUI },
+            detail: { $0.detail.localizedUI },
             onPick: onPick
         )
     }

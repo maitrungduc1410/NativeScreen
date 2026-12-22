@@ -99,7 +99,7 @@ public enum AnnotationAnimation: String, Codable, CaseIterable, Identifiable, Se
     case rise
     /// Draws the line on (and off). Text and steps fade instead.
     case draw
-    /// Slides in from the left (and out to the right) while fading.
+    /// Slides in from `enterFrom` (and out toward `exitTo`) while fading.
     case slide
     /// Types the text in one character at a time (and erases it when leaving). Other kinds fade instead.
     case typewriter
@@ -123,6 +123,92 @@ public enum AnnotationAnimation: String, Codable, CaseIterable, Identifiable, Se
         case .draw: return kind.supportsDrawOn
         case .typewriter: return kind == .text
         default: return true
+        }
+    }
+}
+
+/// A side of the frame, for where a slide comes from or goes to.
+public enum AnnotationDirection: String, Codable, CaseIterable, Identifiable, Sendable {
+    case left
+    case right
+    case top
+    case bottom
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .left: return "Left"
+        case .right: return "Right"
+        case .top: return "Top"
+        case .bottom: return "Bottom"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .left: return "arrow.left"
+        case .right: return "arrow.right"
+        case .top: return "arrow.up"
+        case .bottom: return "arrow.down"
+        }
+    }
+
+    /// The unit offset toward this side (x right, y down).
+    var unit: (x: Double, y: Double) {
+        switch self {
+        case .left: return (-1, 0)
+        case .right: return (1, 0)
+        case .top: return (0, -1)
+        case .bottom: return (0, 1)
+        }
+    }
+}
+
+/// The timing curve of the enter and exit animations. `standard` keeps each animation's own curve.
+public enum AnnotationEasing: String, Codable, CaseIterable, Identifiable, Sendable {
+    case standard
+    case linear
+    case smooth
+    case easeOut
+    case overshoot
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .standard: return "Default"
+        case .linear: return "Linear"
+        case .smooth: return "Smooth"
+        case .easeOut: return "Ease out"
+        case .overshoot: return "Overshoot"
+        }
+    }
+
+    /// 0...1 to 0...1 (`overshoot` passes 1 on the way).
+    func curve(_ t: Double) -> Double {
+        switch self {
+        case .standard, .smooth: return t * t * (3.0 - 2.0 * t)
+        case .linear: return t
+        case .easeOut: return 1.0 - pow(1.0 - t, 3.0)
+        case .overshoot:
+            let c1 = 1.70158, c3 = c1 + 1.0
+            return 1.0 + c3 * pow(t - 1.0, 3.0) + c1 * pow(t - 1.0, 2.0)
+        }
+    }
+}
+
+/// What a typewriter animation reveals one at a time.
+public enum AnnotationTypewriterUnit: String, Codable, CaseIterable, Identifiable, Sendable {
+    case character
+    case word
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .character: return "Letters"
+        case .word: return "Words"
         }
     }
 }
@@ -156,6 +242,9 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
     public static let defaultArrowColor = "#FF5A36"
     public static let defaultTextColor = "#FFFFFF"
     public static let defaultTextBackgroundColor = "#16161D"
+    /// A highlight box: a rectangle with `highlighter` on.
+    public static let defaultHighlightColor = "#FFD60A"
+    public static let highlightCornerRatio = 0.004
     public static let minDurationMs = 220.0
 
     public var id: String
@@ -202,7 +291,8 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
     /// drawn, in ms after the first. Drawing on replays the stroke at the speed it was drawn.
     public var points01: [Point01]
     public var pointTimesMs: [Double]
-    /// A pen stroke drawn as a wide, see-through marker.
+    /// A pen stroke drawn as a wide, see-through marker, or a rectangle drawn as a see-through band with no outline
+    /// that sweeps on from its left edge.
     public var highlighter: Bool
     /// Indices into `points01` where a new stroke begins (the pen was lifted before it). Empty: one stroke.
     public var strokeStarts: [Int]
@@ -211,7 +301,15 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
     public var color: String
     public var enter: AnnotationAnimation
     public var exit: AnnotationAnimation
+    /// Length of the enter animation, and of the exit one when `exitMs` is nil.
     public var animationMs: Double
+    /// Length of the exit animation when it differs from the enter one.
+    public var exitMs: Double?
+    /// Where a `slide` enters from and leaves toward.
+    public var enterFrom: AnnotationDirection
+    public var exitTo: AnnotationDirection
+    public var easing: AnnotationEasing
+    public var typewriterUnit: AnnotationTypewriterUnit
     public var disabled: Bool
 
     public init(
@@ -245,6 +343,11 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
         enter: AnnotationAnimation = .fade,
         exit: AnnotationAnimation = .fade,
         animationMs: Double = 250.0,
+        exitMs: Double? = nil,
+        enterFrom: AnnotationDirection = .left,
+        exitTo: AnnotationDirection = .right,
+        easing: AnnotationEasing = .standard,
+        typewriterUnit: AnnotationTypewriterUnit = .character,
         disabled: Bool = false
     ) {
         self.id = id
@@ -277,6 +380,11 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
         self.enter = enter
         self.exit = exit
         self.animationMs = animationMs
+        self.exitMs = exitMs
+        self.enterFrom = enterFrom
+        self.exitTo = exitTo
+        self.easing = easing
+        self.typewriterUnit = typewriterUnit
         self.disabled = disabled
     }
 
@@ -286,7 +394,7 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
         case from01, to01, bend, strokeRatio
         case size01, rotationDegrees, fillOpacity, cornerRatio, imagePath, keyframes
         case points01, pointTimesMs, highlighter, strokeStarts
-        case color, enter, exit, animationMs, disabled
+        case color, enter, exit, animationMs, exitMs, enterFrom, exitTo, easing, typewriterUnit, disabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -328,6 +436,12 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
         self.enter = try c.decodeIfPresent(AnnotationAnimation.self, forKey: .enter) ?? defaults.enter
         self.exit = try c.decodeIfPresent(AnnotationAnimation.self, forKey: .exit) ?? defaults.exit
         self.animationMs = Self.clampedAnimation(try c.decodeIfPresent(Double.self, forKey: .animationMs) ?? defaults.animationMs)
+        self.exitMs = try c.decodeIfPresent(Double.self, forKey: .exitMs).map(Self.clampedAnimation)
+        // A value a later version adds reads as the default instead of failing the whole project.
+        self.enterFrom = (try? c.decodeIfPresent(AnnotationDirection.self, forKey: .enterFrom)) ?? defaults.enterFrom
+        self.exitTo = (try? c.decodeIfPresent(AnnotationDirection.self, forKey: .exitTo)) ?? defaults.exitTo
+        self.easing = (try? c.decodeIfPresent(AnnotationEasing.self, forKey: .easing)) ?? defaults.easing
+        self.typewriterUnit = (try? c.decodeIfPresent(AnnotationTypewriterUnit.self, forKey: .typewriterUnit)) ?? defaults.typewriterUnit
         self.disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
     }
 
@@ -361,51 +475,59 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
         return d
     }
 
-    /// The enter and exit animations at `sourceMs`. Each lasts `animationMs`, capped at half the item so they never overlap.
+    /// Length of the exit animation.
+    public var resolvedExitMs: Double { exitMs ?? animationMs }
+
+    /// The enter and exit animations at `sourceMs`. The enter lasts `animationMs` and the exit `resolvedExitMs`; when
+    /// together they are longer than the item, both shrink in proportion so they never overlap (with one length, each
+    /// is capped at half the item).
     public func animationState(atSourceMs sourceMs: Double) -> AnnotationAnimationState {
         let duration = max(1.0, sourceEndMs - sourceStartMs)
-        let span = min(animationMs, duration * 0.5)
+        let fit = min(1.0, duration / max(1.0, animationMs + resolvedExitMs))
+        let enterSpan = animationMs * fit
+        let exitSpan = resolvedExitMs * fit
         var state = AnnotationAnimationState.rest
-        guard span > 0.5 else { return state }
 
         func smooth(_ t: Double) -> Double { t * t * (3.0 - 2.0 * t) }
         func easeOutCubic(_ t: Double) -> Double { 1.0 - pow(1.0 - t, 3.0) }
-        func easeOutBack(_ t: Double) -> Double {
-            let c1 = 1.70158, c3 = c1 + 1.0
-            return 1.0 + c3 * pow(t - 1.0, 3.0) + c1 * pow(t - 1.0, 2.0)
-        }
+        func easeOutBack(_ t: Double) -> Double { AnnotationEasing.overshoot.curve(t) }
+        let custom = easing != .standard
+        // Fades never overshoot.
+        func fade(_ t: Double) -> Double { custom ? min(1.0, max(0.0, easing.curve(t))) : smooth(t) }
         func apply(_ animation: AnnotationAnimation, progress p: Double, entering: Bool) {
             guard p < 1.0 else { return }
             switch animation {
             case .none:
                 return
             case .fade:
-                state.opacity *= smooth(p)
+                state.opacity *= fade(p)
             case .pop:
-                state.opacity *= smooth(min(1.0, p * 1.6))
-                state.scale *= 0.6 + 0.4 * (entering ? easeOutBack(p) : smooth(p))
+                state.opacity *= fade(min(1.0, p * 1.6))
+                state.scale *= 0.6 + 0.4 * (custom ? easing.curve(p) : (entering ? easeOutBack(p) : smooth(p)))
             case .rise:
-                state.opacity *= smooth(p)
+                state.opacity *= fade(p)
                 // Enters from below; leaves upward.
-                state.offsetY += (entering ? 1.0 : -1.0) * 0.035 * (1.0 - easeOutCubic(p))
+                state.offsetY += (entering ? 1.0 : -1.0) * 0.035 * (1.0 - (custom ? easing.curve(p) : easeOutCubic(p)))
             case .draw:
                 if kind == .pen, entering, let strokeMs = pointTimesMs.last, strokeMs > 1 {
                     // A drawn stroke replays at the speed it was drawn, whatever the animation length.
                     state.drawProgress = min(state.drawProgress, min(1.0, max(0.0, (sourceMs - sourceStartMs) / strokeMs)))
                 } else if kind.supportsDrawOn {
-                    state.drawProgress = min(state.drawProgress, smooth(p))
+                    state.drawProgress = min(state.drawProgress, fade(p))
                 } else {
-                    state.opacity *= smooth(p)
+                    state.opacity *= fade(p)
                 }
             case .slide:
-                state.opacity *= smooth(p)
-                // In from the left, out to the right.
-                state.offsetX += (entering ? -1.0 : 1.0) * 0.06 * (1.0 - easeOutCubic(p))
+                state.opacity *= fade(p)
+                let side = (entering ? enterFrom : exitTo).unit
+                let away = 0.06 * (1.0 - (custom ? easing.curve(p) : easeOutCubic(p)))
+                state.offsetX += side.x * away
+                state.offsetY += side.y * away
             case .typewriter:
                 if kind == .text {
-                    state.reveal = min(state.reveal, p)
+                    state.reveal = min(state.reveal, custom ? fade(p) : p)
                 } else {
-                    state.opacity *= smooth(p)
+                    state.opacity *= fade(p)
                 }
             }
         }
@@ -413,11 +535,35 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
         // and never show, so it draws on over the animation instead.
         if enter == .draw, kind == .pen, let strokeMs = pointTimesMs.last, strokeMs > 1 {
             apply(enter, progress: 0, entering: true)
-        } else {
-            apply(enter, progress: min(1.0, max(0.0, (sourceMs - sourceStartMs) / span)), entering: true)
+        } else if enterSpan > 0.5 {
+            apply(enter, progress: min(1.0, max(0.0, (sourceMs - sourceStartMs) / enterSpan)), entering: true)
         }
-        apply(exit, progress: min(1.0, max(0.0, (sourceEndMs - sourceMs) / span)), entering: false)
+        if exitSpan > 0.5 {
+            apply(exit, progress: min(1.0, max(0.0, (sourceEndMs - sourceMs) / exitSpan)), entering: false)
+        }
         return state
+    }
+
+    /// How many characters of `text` show at `reveal` (0...1) of a typewriter, or nil when all of it does. By word, a
+    /// word appears whole, with the spaces before it.
+    public func visibleCharacterCount(reveal: Double) -> Int? {
+        guard reveal < 0.999 else { return nil }
+        let characters = Array(text)
+        guard typewriterUnit == .word else { return Int((Double(characters.count) * reveal).rounded(.up)) }
+        // The end of each word, in characters.
+        var ends: [Int] = []
+        var inWord = false
+        for (i, ch) in characters.enumerated() {
+            let blank = ch.isWhitespace
+            if !blank { inWord = true }
+            if inWord, blank || i == characters.count - 1 {
+                ends.append(blank ? i : i + 1)
+                inWord = false
+            }
+        }
+        guard !ends.isEmpty else { return Int((Double(characters.count) * reveal).rounded(.up)) }
+        let words = Int((Double(ends.count) * reveal).rounded(.up))
+        return words == 0 ? 0 : ends[min(words, ends.count) - 1]
     }
 
     // MARK: Keyframes
@@ -475,6 +621,7 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
 
     /// Short label for the timeline and accessibility.
     public var displayTitle: String {
+        if kind == .rectangle, highlighter { return "Highlight".localizedUI }
         if kind == .text {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
@@ -561,6 +708,12 @@ public struct AnnotationStyle: Codable, Equatable, Hashable, Identifiable, Senda
     public var enter: AnnotationAnimation
     public var exit: AnnotationAnimation
     public var animationMs: Double
+    /// Optional so styles saved before these fields existed still decode.
+    public var exitMs: Double?
+    public var enterFrom: AnnotationDirection?
+    public var exitTo: AnnotationDirection?
+    public var easing: AnnotationEasing?
+    public var typewriterUnit: AnnotationTypewriterUnit?
 
     public init(
         id: String = UUID().uuidString,
@@ -574,7 +727,12 @@ public struct AnnotationStyle: Codable, Equatable, Hashable, Identifiable, Senda
         cornerRatio: Double = 0.012,
         enter: AnnotationAnimation = .fade,
         exit: AnnotationAnimation = .fade,
-        animationMs: Double = 250
+        animationMs: Double = 250,
+        exitMs: Double? = nil,
+        enterFrom: AnnotationDirection? = nil,
+        exitTo: AnnotationDirection? = nil,
+        easing: AnnotationEasing? = nil,
+        typewriterUnit: AnnotationTypewriterUnit? = nil
     ) {
         self.id = id
         self.name = name
@@ -588,6 +746,11 @@ public struct AnnotationStyle: Codable, Equatable, Hashable, Identifiable, Senda
         self.enter = enter
         self.exit = exit
         self.animationMs = animationMs
+        self.exitMs = exitMs
+        self.enterFrom = enterFrom
+        self.exitTo = exitTo
+        self.easing = easing
+        self.typewriterUnit = typewriterUnit
     }
 
     /// The look of `item`, to save as a style.
@@ -603,7 +766,12 @@ public struct AnnotationStyle: Codable, Equatable, Hashable, Identifiable, Senda
             cornerRatio: item.cornerRatio,
             enter: item.enter,
             exit: item.exit,
-            animationMs: item.animationMs
+            animationMs: item.animationMs,
+            exitMs: item.exitMs,
+            enterFrom: item.enterFrom,
+            exitTo: item.exitTo,
+            easing: item.easing,
+            typewriterUnit: item.typewriterUnit
         )
     }
 
@@ -623,6 +791,11 @@ public struct AnnotationStyle: Codable, Equatable, Hashable, Identifiable, Senda
         if enter.isOffered(for: item.kind) { item.enter = enter }
         if exit.isOffered(for: item.kind) { item.exit = exit }
         item.animationMs = AnnotationItem.clampedAnimation(animationMs)
+        item.exitMs = exitMs.map(AnnotationItem.clampedAnimation)
+        if let enterFrom { item.enterFrom = enterFrom }
+        if let exitTo { item.exitTo = exitTo }
+        if let easing { item.easing = easing }
+        if let typewriterUnit { item.typewriterUnit = typewriterUnit }
     }
 
     public static let builtIn: [AnnotationStyle] = [

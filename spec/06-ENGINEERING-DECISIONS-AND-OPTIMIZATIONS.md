@@ -2292,3 +2292,32 @@ switch to the other editor until the export ended.
   normal level (the icons, at the desktop icon level) are excluded from display and area captures. The wallpaper
   belongs to another process and stays. Hide Dock Icon works as designed: it keeps the Dock icon while an editor window
   is open, because the editor needs the menu bar.
+
+## 125. ADR-125: Annotation Animation Lengths, Slide Direction, Easing, Typewriter by Word, Highlight
+
+- **Only optional fields, nothing new for old readers to fail on.** `exitMs`, `enterFrom`, `exitTo`, `easing` and
+  `typewriterUnit` are new keys on an annotation item (`spec/02`). An older app ignores them and plays the item as before
+  (one length, slide left to right, default curves, by letter). No new `kind` or `enter`/`exit` value was added, so this
+  ships without the project version check planned for new annotation kinds. The new enums decode with `try?`, so a value a
+  later version adds reads as the default instead of failing the whole project. `AnnotationStyle` keeps them optional
+  because saved styles are decoded by the synthesized decoder.
+- **Lengths.** `animationMs` stays the enter length and, while `exitMs` is absent, the exit length too. When both are
+  longer than the item they scale by `min(1, duration / (enter + exit))`. With one length that is exactly the old
+  `min(animationMs, duration / 2)`, so existing projects render the same frames.
+- **Easing replaces every curve, `standard` keeps the old ones.** Each animation had its own curves (smoothstep fades,
+  ease-out-cubic moves, ease-out-back pop). `standard` keeps them as they were; any other easing drives motion and scale
+  with `e(p)` and clamps it to 0...1 for opacity, draw progress and the typewriter share, so `overshoot` never pushes
+  opacity past 1.
+- **Typewriter by word** reveals the text up to the end of word `ceil(share * n)`. It goes through the same
+  `visibleCharacters` path as by letter, so it uses the text cache, with fewer distinct states than letters.
+- **Highlight is a rectangle with `highlighter`.** No new kind: the band is the rounded rect filled with `color` at layer
+  alpha 0.42 (the pen highlighter's), no outline, no shadow. Its draw-on is a sweep over one cached raster instead of a
+  new raster per step: the line cache key holds progress 1, and the visible part is cut with a rotated
+  `CISourceInCompositing` mask of the local rect up to `-halfW + 2 halfW * progress`. Measured in a Release build at
+  1080p (annotation pass only, CPU side): 0.17 to 0.27 ms per frame during the sweep, the same as the band at rest. The
+  MCP `render_frame` tool builds a new renderer for each call, so it rasterizes every item every time (about 4 ms for
+  four shapes); that was already so and does not affect preview or export.
+- **UI.** `Add annotation` lists Highlight after Rectangle (also `Add highlight` in the command menu). The inspector
+  shows `From` / `Toward` arrows when slide is chosen, `Type by` (Letters, Words) for a text typewriter, a `Separate
+  lengths` switch that splits the slider into Appear and Disappear lengths, and an `Easing` menu. A rectangle has a
+  `Highlighter` switch; with it on, Thickness and Fill are hidden.

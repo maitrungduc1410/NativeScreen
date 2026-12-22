@@ -316,8 +316,7 @@ final class AnnotationRenderer {
                 let placed: CIImage?
                 switch item.kind {
                 case .text:
-                    let count = Array(item.text).count
-                    let visible = state.reveal < 0.999 ? Int((Double(count) * state.reveal).rounded(.up)) : nil
+                    let visible = item.visibleCharacterCount(reveal: state.reveal)
                     guard visible != 0 else { continue }
                     placed = textImage(for: item, canvasRect: canvasRect, center: center, visibleCharacters: visible)
                 case .step:
@@ -564,6 +563,19 @@ final class AnnotationRenderer {
             .integral
         guard !clip.isEmpty, clip.width >= 1, clip.height >= 1 else { return nil }
 
+        // A highlight box is drawn whole once; its draw-on is a sweep over that one picture, so it never re-rasterizes.
+        let isHighlightBox = item.kind == .rectangle && item.highlighter
+        let sweep = progress
+        let progress = isHighlightBox ? 1.0 : progress
+        func swept(_ image: CIImage) -> CIImage {
+            guard isHighlightBox, sweep < 0.999 else { return image }
+            let reach = b.x * 2 * CGFloat(max(0, sweep))
+            let mask = CIImage(color: .white)
+                .cropped(to: CGRect(x: -b.x - margin, y: -b.y - margin, width: reach + margin, height: b.y * 2 + margin * 2))
+                .transformed(by: CGAffineTransform(rotationAngle: rotation).concatenating(CGAffineTransform(translationX: a.x, y: a.y)))
+            return image.applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: mask])
+        }
+
         func q(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x * 4).rounded() / 4, y: (p.y * 4).rounded() / 4) }
         let key = LineKey(
             kind: item.kind,
@@ -579,13 +591,20 @@ final class AnnotationRenderer {
             // step every 16 ms of drawing time (one per frame at 60 fps) when that is finer.
             progress: Int((progress * Self.drawSteps(for: item)).rounded()),
             clip: clip,
-            stroke2: item.kind == .pen ? Self.penHash(item) : 0
+            stroke2: item.kind == .pen ? Self.penHash(item) : (isHighlightBox ? 1 : 0)
         )
-        if let hit = lineCache[key] { return hit }
+        if let hit = lineCache[key] { return swept(hit) }
 
         guard let ctx = Self.makeContext(width: Int(clip.width), height: Int(clip.height)) else { return nil }
+        func finish() -> CIImage? {
+            guard let cg = ctx.makeImage() else { return nil }
+            let image = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: clip.minX, y: clip.minY))
+            if lineCache.count > 64 { lineCache.removeAll() }
+            lineCache[key] = image
+            return swept(image)
+        }
         ctx.translateBy(x: -clip.minX, y: -clip.minY)
-        let isHighlighter = item.kind == .pen && item.highlighter
+        let isHighlighter = (item.kind == .pen || item.kind == .rectangle) && item.highlighter
         if isHighlighter {
             // A marker: see-through and flat. The alpha applies to the whole layer, so crossings do not darken.
             ctx.setAlpha(0.42)
@@ -644,6 +663,14 @@ final class AnnotationRenderer {
                 path = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
                 perimeter = 4 * (b.x + b.y) - (8 - 2 * .pi) * r
             }
+            if isHighlightBox {
+                // A flat marker band: no outline, the layer alpha makes it see-through.
+                ctx.setFillColor(color.cgColor)
+                ctx.addPath(path)
+                ctx.fillPath()
+                ctx.endTransparencyLayer()
+                return finish()
+            }
             if item.fillOpacity > 0.001 {
                 ctx.setFillColor(color.withAlphaComponent(CGFloat(item.fillOpacity * progress)).cgColor)
                 ctx.addPath(path)
@@ -656,12 +683,7 @@ final class AnnotationRenderer {
             ctx.strokePath()
         }
         ctx.endTransparencyLayer()
-
-        guard let cg = ctx.makeImage() else { return nil }
-        let image = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: clip.minX, y: clip.minY))
-        if lineCache.count > 64 { lineCache.removeAll() }
-        lineCache[key] = image
-        return image
+        return finish()
     }
 
     private static func boundingRect(_ points: [CGPoint]) -> CGRect {

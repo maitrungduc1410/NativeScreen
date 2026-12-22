@@ -144,6 +144,8 @@
   - [x] Phase 2: rectangle, ellipse and numbered steps; rotation; layers (bring to front, forward, backward, send to back); pop, rise and draw-on animations; typing text on the canvas; copy, cut, paste and duplicate.
   - [x] Phase 3: keyframes, snapping to recorded clicks (new items and drags), images, style presets (built-in and saved, apply to one or all), typewriter and slide.
   - [x] The left dock has one `Add annotation` button with a popover of the kinds.
+  - [x] Phase 4 (macOS): separate enter and exit lengths, slide direction, easing, typewriter by word, and Highlight (a see-through band that sweeps on) (`spec/06` ADR-125).
+    - [ ] **Windows:** port ADR-125 (`windows/HANDOFF.md`).
   - [x] **Windows:** Passes 3B and 5C (every kind including `pen`), the editor (timeline tracks, canvas handles, inspector, styles, layers, keyframes, click snapping, clipboard, typing in place), the annotation MCP tools and repacking of overlapping tracks on open (`spec/06` ADR-82).
     - [ ] Conformance fixtures for annotations (generate on a Mac).
 - [x] **Releases and updates:** manual GitHub Actions release (`docs/releasing.md`, ADR-53) builds a signed, notarized DMG and a Sparkle appcast for macOS and a Velopack installer for Windows, as a draft release. `Check for Updates...` in the app menu and menu bar menu, `Check for updates automatically` in Settings > General (release builds only).

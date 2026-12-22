@@ -147,7 +147,10 @@ pixel of the recording. They join the positioned screen before the cursor, so mo
   its first point, adds a quadratic curve to the midpoint of each next pair with the point as control, then a line to its last
   point (two points: one line; one point: a dot).
   Round caps and joins, stroke as an arrow's and the same shadow. `highlighter`: butt caps, no shadow, the whole stroke drawn
-  at alpha 0.42 as one layer. Drawing on with `pointTimesMs`: the stroke shows the points up to
+  at alpha 0.42 as one layer.
+- **Highlight (rectangle with `highlighter`):** the rounded rect filled with `color`, no outline, no shadow, at alpha 0.42 as one
+  layer; `strokeRatio` and `fillOpacity` are ignored. It is rasterized whole once. `draw` keeps the part of that picture whose
+  local x (before rotation) is below `-halfW + 2 halfW * s(p)`, so it sweeps on from its left edge and off toward it. Drawing on with `pointTimesMs`: the stroke shows the points up to
   `(sourceMs - sourceStartMs) / lastTime` of its drawing time, the last segment interpolated unless the next point starts a
   new stroke, unrelated to `animationMs` (the exit still fades over `animationMs`). Without times, `draw` uses `s(p)` of the
   points' indices instead of a length.
@@ -160,13 +163,19 @@ pixel of the recording. They join the positioned screen before the cursor, so mo
   blur `0.6 m`, offset `0.15 m` down, where `m = ceil(0.06 * max(w, h))`. High quality resampling.
 - **Text, steps, images and shapes** rotate by `rotationDegrees` about their center.
 - **Keyframes:** geometry is resolved at the frame time before anything is drawn (`spec/02`).
-- **Animations** over `span = min(animationMs, duration / 2)`, with `p` going 0 → 1 on the way in and 1 → 0 on the way out
-  (smoothstep `s`): `fade` multiplies opacity by `s(p)`; `pop` multiplies opacity by `s(min(1, 1.6 p))` and scales about the
-  center by `0.6 + 0.4 * easeOutBack(p)` entering, `0.6 + 0.4 * s(p)` leaving; `rise` multiplies opacity by `s(p)` and moves
-  the item `0.035 * shortestSide * (1 - easeOutCubic(p))` down entering, up leaving; `slide` multiplies opacity by `s(p)` and
-  moves it `0.06 * shortestSide * (1 - easeOutCubic(p))` left entering, right leaving; `typewriter` shows the first
-  `ceil(p * characterCount)` characters of a text, the rest laid out but transparent so lines do not reflow (other kinds fade); `draw` strokes the first `s(p)` of the
-  line's length (an arrow's head fades in over the last 20%, a shape's fill follows `s(p)`), and fades text and steps.
+- **Animations:** the enter lasts `animationMs` and the exit `exitMs ?? animationMs`, both times
+  `min(1, duration / (animationMs + exitLength))` so they never overlap (with no `exitMs` that is `min(animationMs, duration / 2)`
+  each). `p` goes 0 → 1 on the way in and 1 → 0 on the way out. With `easing: standard` (smoothstep `s`): `fade` multiplies
+  opacity by `s(p)`; `pop` multiplies opacity by `s(min(1, 1.6 p))` and scales about the center by `0.6 + 0.4 * easeOutBack(p)`
+  entering, `0.6 + 0.4 * s(p)` leaving; `rise` multiplies opacity by `s(p)` and moves the item
+  `0.035 * shortestSide * (1 - easeOutCubic(p))` down entering, up leaving; `slide` multiplies opacity by `s(p)` and moves it
+  `0.06 * shortestSide * (1 - easeOutCubic(p))` toward `enterFrom` entering and toward `exitTo` leaving (left and right by
+  default); `typewriter` shows the first `ceil(p * characterCount)` characters of a text, the rest laid out but transparent so
+  lines do not reflow (other kinds fade); `draw` strokes the first `s(p)` of the line's length (an arrow's head fades in over
+  the last 20%, a shape's fill follows `s(p)`), and fades text and steps.
+  With any other `easing`, `e(p)` (`linear` p, `smooth` s(p), `easeOut` easeOutCubic, `overshoot` easeOutBack) replaces every
+  curve above: motion and scale use `e(p)`, opacity, draw progress and the typewriter's share use `clamp(e(p), 0, 1)`.
+  `typewriterUnit: word` shows whole words: with `n` words, the text up to the end of word `ceil(share * n)`.
   Opacity is applied to alpha only.
 
 ### Pass 4: Click effect and cursor (`renderCursorAndRipple`)
