@@ -2615,14 +2615,14 @@ public struct InspectorSidebarView: View {
                             title: "Background audio volume",
                             icon: "hifispeaker",
                             value: Binding(
-                                get: { session.document.audio.backgroundMusic.volume },
+                                get: { session.document.audio.backgroundMusic.level },
                                 set: { v in
-                                    session.mutate { $0.audio.backgroundMusic.volume = v }
+                                    session.mutate { $0.audio.backgroundMusic.level = v }
                                     session.updateBackgroundAudioPreviewVolume()
                                 }
                             ),
                             range: 0.0...1.0,
-                            defaultValue: 0.08
+                            defaultValue: 0.2
                         )
                     }
 

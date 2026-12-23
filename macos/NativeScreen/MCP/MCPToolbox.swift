@@ -849,7 +849,7 @@ final class MCPToolbox {
             let store = ProjectPresetsStore.shared
             return ["presets": store.presets.map { ["id": $0.id, "name": $0.name, "isDefault": $0.id == store.defaultPresetId] }]
         case "background_music":
-            return ["backgroundMusic": Self.backgroundMusic, "note": "Set audio.backgroundMusic.relativePath to one of these names with update_project."]
+            return ["backgroundMusic": Self.backgroundMusic, "note": "Set audio.backgroundMusic.relativePath to one of these names with update_project. audio.backgroundMusic.volume is played 2.5 times as loud: 0.08 (default) is 20%, 0.4 is full volume."]
         case "enums":
             return ["enums": Self.enumOptions]
         case let other:

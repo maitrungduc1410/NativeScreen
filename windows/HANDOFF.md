@@ -27,6 +27,26 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out (Windows only, on hold)
+
+**Do not start yet.** The reporter still has to answer our questions; the user will say when to begin. Issue: https://github.com/maitrungduc1410/NativeScreen/issues/4 (Microsoft Store build).
+
+### Analysis (from macOS, code reading only, nothing reproduced)
+- **Reported:** (1) the exported MP4 is a little blurry while the raw file in `recording` is sharp; (2) an MP3 made in an audio editor is not clear, with parts of the voice skipped while editing.
+- **MP3, main suspect:** `AudioCursor.Sample` in `NativeScreen.Export/AudioMixer.cs`. When a decoded block starts more than 0.001 ms after the position asked for, it returns silence, and the next sample is then before `blockStartMs`, so it flushes and seeks again, possibly on every sample. MP3 timestamps and seeks in Media Foundation can be less exact than WAV or M4A, mostly with variable bitrate, so any small gap could become a dropout. Preview and export share this code. No test covers MP3.
+- **MP3, to try first:** log `SampleTime` and the length of each block for a constant and a variable bitrate MP3, from the start and after a seek, and count the seeks during playback. If the suspect is right: after a seek, accept a block that starts later than asked and play silence up to it without seeking again; for sequential reads, place blocks by counted samples instead of their timestamps. Decoding imported audio to PCM once is the fallback. Add tests with both kinds of MP3 at 44.1 kHz.
+- **MP3, also possible:** a voice added as Background audio plays at 20% by default, which would sound unclear but not skip.
+- **Blur, not enough information:** the defaults are 2160p, 60 fps, Studio. Candidates: a lower compression (H.264 at 1080p60: Studio about 10.2 Mbps, Social 2.7, Web 1.4, Web Low 0.6 by the bitrate formula at 1080p; other sizes scale); a 720p or 1080p export of a larger screen, smaller still with padding; upscaling from auto zoom or from a 1080p screen to 2160p, which is bilinear (`DrawScreen` uses Lanczos only to shrink); the hardware encoder, since `VideoFileWriter` sets only the average bitrate and no rate control or quality mode.
+- **Asked for (draft reply given to the user):** export settings, screen resolution and scaling, whether all or only zoomed or moving parts are blurry, a raw and exported screenshot of the same moment; Voiceover or Background audio, editor only or export too, whether a WAV of the same audio works, the MP3; app and Windows version, GPU.
+
+## 2026-12-23, ADR-126: The background audio slider shows the real volume (macOS done, Windows to port)
+
+### Writer (macOS)
+- **Scope:** the mix plays background audio at `min(1, volume * masterVolume * 2.5)`, so the slider did nothing above 40%. It now edits `BackgroundMusicConfig.level` (`min(1, volume * 2.5)`, written back as `level / 2.5`), range 0 to 1, Reset at 0.2. The stored `volume`, its default 0.08 and the mix are unchanged, so there is no migration. The MCP `background_music` note and the project schema explain the factor.
+- **Built on macOS:** `NativeScreen` and `NativeScreen AppStore` (Debug).
+- **Checked:** `volume` 0.8 opens at 100% and stays 0.8 until the slider moves; Reset stores 0.08; a drag to about 74% stores 0.297.
+- **Windows, please port (the next release waits for this):** `InspectorPanel.cs` line 1381: show `Math.Min(1, Volume * 2.5)`, write `value / 2.5`, default 0.2. Do not change `AudioMix.MusicGain`, the stored default or the preview factor in `EditorTools.cs` line 838. If `McpToolbox.cs` has its own `background_music` note, add the same sentence. Test: 0.8 shows 1 and is not rewritten on open, 0.2 writes 0.08, 1 writes 0.4.
+
 ## 2026-12-20, ADR-125: Annotation animation lengths, slide direction, easing, typewriter by word, Highlight (macOS done, Windows to port)
 
 ### Writer (macOS)

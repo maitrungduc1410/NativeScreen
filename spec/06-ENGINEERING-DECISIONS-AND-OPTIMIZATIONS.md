@@ -2321,3 +2321,15 @@ switch to the other editor until the export ended.
   shows `From` / `Toward` arrows when slide is chosen, `Type by` (Letters, Words) for a text typewriter, a `Separate
   lengths` switch that splits the slider into Appear and Disappear lengths, and an `Easing` menu. A rectangle has a
   `Highlighter` switch; with it on, Thickness and Fill are hidden.
+
+## 126. ADR-126: The Background Audio Slider Shows the Real Volume
+
+- **Problem.** Playback and export use `min(1, volume * masterVolume * 2.5)`, but the slider edited `volume` from 0 to 1.
+  At master volume 1, everything above 40% sounded the same, and the default looked like 8% while it played at 20%.
+- **Fix.** The slider edits `BackgroundMusicConfig.level`, which reads `min(1, volume * 2.5)` and writes `level / 2.5`.
+  The full range is now audible and Reset goes to 20%.
+- **The file does not change.** `volume` keeps its meaning, its default (0.08) and the 2.5 in the mix, so existing
+  projects sound the same, need no migration, and play equally loud in an app without this change. A stored value above
+  0.4 shows as 100% and is only rewritten when the slider moves. The alternative, dropping the 2.5 and storing the real
+  volume, would have needed a migration and a project version check on both platforms.
+- **Checked:** a project with `volume` 0.8 opened at 100% and kept 0.8; Reset stored 0.08; a drag to about 74% stored 0.297.

@@ -229,7 +229,7 @@
           "required": ["relativePath", "volume", "duckDuringSpeech"],
           "properties": {
             "relativePath": { "type": ["string", "null"] },
-            "volume": { "type": "number", "minimum": 0, "maximum": 1 },
+            "volume": { "type": "number", "minimum": 0, "maximum": 1, "description": "Played as min(1, volume * masterVolume * 2.5): 0.4 is full volume at master 1. Editors show volume * 2.5." },
             "duckDuringSpeech": { "type": "boolean" }
           }
         }

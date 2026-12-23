@@ -997,6 +997,13 @@ public struct BackgroundMusicConfig: Codable, Equatable, Hashable, Sendable {
     public var muted: Bool
     public var duckDuringSpeech: Bool
 
+    /// How loud the music plays, 0 to 1, for the volume slider. Playback and export multiply the stored `volume` by 2.5
+    /// and stop at 1, so a slider on `volume` itself did nothing above 0.4 (`spec/06` ADR-126).
+    public var level: Double {
+        get { min(1.0, max(0.0, volume * 2.5)) }
+        set { volume = min(1.0, max(0.0, newValue)) / 2.5 }
+    }
+
     public init(relativePath: String? = nil, volume: Double = 0.08, muted: Bool = false, duckDuringSpeech: Bool = true) {
         self.relativePath = relativePath
         self.volume = volume
