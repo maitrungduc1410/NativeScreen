@@ -27,17 +27,34 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
-## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out (Windows only, on hold)
+## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out (Windows only, ready to start)
 
-**Do not start yet.** The reporter still has to answer our questions; the user will say when to begin. Issue: https://github.com/maitrungduc1410/NativeScreen/issues/4 (Microsoft Store build).
+The reporter answered: https://github.com/maitrungduc1410/NativeScreen/issues/4. Analysis is from macOS, by reading code. Nothing is reproduced yet, so reproduce each problem before fixing it.
 
-### Analysis (from macOS, code reading only, nothing reproduced)
-- **Reported:** (1) the exported MP4 is a little blurry while the raw file in `recording` is sharp; (2) an MP3 made in an audio editor is not clear, with parts of the voice skipped while editing.
-- **MP3, main suspect:** `AudioCursor.Sample` in `NativeScreen.Export/AudioMixer.cs`. When a decoded block starts more than 0.001 ms after the position asked for, it returns silence, and the next sample is then before `blockStartMs`, so it flushes and seeks again, possibly on every sample. MP3 timestamps and seeks in Media Foundation can be less exact than WAV or M4A, mostly with variable bitrate, so any small gap could become a dropout. Preview and export share this code. No test covers MP3.
-- **MP3, to try first:** log `SampleTime` and the length of each block for a constant and a variable bitrate MP3, from the start and after a seek, and count the seeks during playback. If the suspect is right: after a seek, accept a block that starts later than asked and play silence up to it without seeking again; for sequential reads, place blocks by counted samples instead of their timestamps. Decoding imported audio to PCM once is the fallback. Add tests with both kinds of MP3 at 44.1 kHz.
-- **MP3, also possible:** a voice added as Background audio plays at 20% by default, which would sound unclear but not skip.
-- **Blur, not enough information:** the defaults are 2160p, 60 fps, Studio. Candidates: a lower compression (H.264 at 1080p60: Studio about 10.2 Mbps, Social 2.7, Web 1.4, Web Low 0.6 by the bitrate formula at 1080p; other sizes scale); a 720p or 1080p export of a larger screen, smaller still with padding; upscaling from auto zoom or from a 1080p screen to 2160p, which is bilinear (`DrawScreen` uses Lanczos only to shrink); the hardware encoder, since `VideoFileWriter` sets only the average bitrate and no rate control or quality mode.
-- **Asked for (draft reply given to the user):** export settings, screen resolution and scaling, whether all or only zoomed or moving parts are blurry, a raw and exported screenshot of the same moment; Voiceover or Background audio, editor only or export too, whether a WAV of the same audio works, the MP3; app and Windows version, GPU.
+### What the reporter said
+- App 1.0.15 (Microsoft Store), Windows 10, NVIDIA GT 730.
+- Export: MP4, 2160p, 60 fps, Studio, H.264. "Little blurry, not too much", compared with another open source recorder on the same PC.
+- The same audio as WAV plays perfectly. MP3 skips the voice at the standard preset and at the highest ("excessive") preset.
+- Asks for a choice between CPU and GPU rendering.
+- Not answered: screen resolution and scaling, whether only zoomed or moving parts are blurry, screenshots, Voiceover or Background audio, editor only or export too. No MP3 attached.
+
+### MP3 (do this first)
+- WAV works in the same mixer, so the problem is in how MP3 is read. It is probably not only variable bitrate, since the highest preset fails too.
+- **Main suspect:** `AudioCursor.Sample` in `NativeScreen.Export/AudioMixer.cs`. When a decoded block starts more than 0.001 ms after the position asked for, it returns silence, and the next sample is then before `blockStartMs`, so it flushes and seeks again, possibly on every sample until the position catches up. Each seek is slow and may land in a different place. Preview and export share this code.
+- **Confirm:** make MP3s of one voice clip at 44.1 kHz, constant 320 kbps and variable. Log `SampleTime` and the length of each block from the start and after a seek, and count seeks during sequential playback (it should be 0 or 1).
+- **Fix:** after a seek, accept a block that starts later than asked and play silence up to it without seeking again. For sequential reads, place blocks by counted samples, not by their timestamps. If seeking itself is inexact, decode imported MP3 to PCM once and read that; projects that already contain an MP3 must work too.
+- **Tests:** both MP3s against the WAV: no gap, no repeated part, same position after a seek to the middle, at most one seek in sequential reading.
+
+### Blur (compression was not the reporter's mistake: Studio at 2160p is our best setting)
+- **H.264 profile:** `VideoFileWriter` sets `Mpeg2Profile` only for fragmented recordings. For exports it is unset, and Microsoft documents Baseline as the default of its H.264 encoder: no CABAC, no 8x8 transform, so worse text at the same bitrate. macOS exports High. A GPU encoder may choose another default: check the exported file with `ffprobe -show_streams`. Set High (100) for exports, keep Baseline for recordings.
+- **Bitrate:** `TargetMp4Bitrate` gives about 30 Mbps for Studio at 2160p60 and 10 Mbps at 1080p60. On macOS this number feeds the size estimate and the software lane, while the hardware lane encodes at constant quality (0.87 for Studio). Windows uses it as the real average bitrate, so difficult frames cannot get more. macOS already met this: a tight average bitrate starved the keyframes and blurred text for the whole GOP (comment in `HardwareVideoExporter.swift`, where `kVTCompressionPropertyKey_Quality` is set). For comparison, the other recorder uses 80 Mbps above 1440p and 30 Mbps at 1080p for its best quality, High profile, and tries the software encoder first on Windows.
+- **Try:** quality-based VBR (`AVEncCommonRateControlMode_Quality` with `AVEncCommonQuality`) through the sink writer's encoder parameters, else a higher average for Studio. Do not change `ExportEstimator.TargetMp4Bitrate` itself: the size estimate uses it and it must match macOS. If files get larger than the estimate range, tell the writer.
+- **GPU encoder:** the GT 730 is old, its encoder (if the card has one) is weak, and 2160p60 may be beyond it. Log which encoder the sink writer chose, and compare hardware and software on the same export.
+- **Scaling:** if the screen is 1080p, a 2160p export enlarges it with bilinear filtering (`DrawScreen` uses Lanczos only to shrink), which looks soft. macOS also enlarges without Lanczos. Measure this separately with a lossless frame from the compositor: if that frame is already soft, the encoder is not the cause. Changing the filter is a decision for both platforms.
+- **Measure:** SSIM of the exported frame against the compositor frame on small text, before and after each change, at 1080p and 2160p, still and during a zoom, plus file size and export time.
+
+### CPU or GPU option
+Not planned yet. A switch does not fix the profile or the bitrate. If software turns out clearly better on old GPUs, prefer choosing it automatically; report the numbers and let the user decide on a setting.
 
 ## 2026-12-23, ADR-126: The background audio slider shows the real volume (macOS done, Windows to port)
 
