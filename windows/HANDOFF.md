@@ -27,7 +27,7 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
-## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out (Windows only, ready to start)
+## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out, HEVC export fails (Windows only, ready to start)
 
 The reporter answered: https://github.com/maitrungduc1410/NativeScreen/issues/4. Analysis is from macOS, by reading code. Nothing is reproduced yet, so reproduce each problem before fixing it.
 
@@ -36,7 +36,16 @@ The reporter answered: https://github.com/maitrungduc1410/NativeScreen/issues/4.
 - Export: MP4, 2160p, 60 fps, Studio, H.264. "Little blurry, not too much", compared with another open source recorder on the same PC.
 - The same audio as WAV plays perfectly. MP3 skips the voice at the standard preset and at the highest ("excessive") preset.
 - Asks for a choice between CPU and GPU rendering.
-- Not answered: screen resolution and scaling, whether only zoomed or moving parts are blurry, screenshots, Voiceover or Background audio, editor only or export too. No MP3 attached.
+- Update 2026-12-24: the screen is 1920x1080, recorded at that size, and they usually crop the taskbar away. A 1080p export looks "much better than 4k". GPU load during a 1080p H.264 export is fine.
+- Update 2026-12-24: exporting with HEVC or Both stops with `0xC00D5212 MF_E_TOPO_CODEC_NOT_FOUND`, "No suitable transform was found to encode or decode the content."
+- Not answered: Windows scaling, whether only zoomed or moving parts are blurry, screenshots, Voiceover or Background audio, editor only or export too. No MP3 attached.
+
+### HEVC and Both fail (cause clear from the error, the fix is small)
+- **Cause:** the PC has no HEVC encoder. The GT 730 cannot encode HEVC, and Windows found no software one. `VideoFileWriter` asks the sink writer for HEVC anyway, the dialog always offers `HEVC` and `Both`, and nothing checks first.
+- **Both also throws away a good file:** `Encode` in `EditorWindow.Dialogs.cs` finishes the H.264 file, then HEVC fails, and `RunFileExport` discards the scratch folder with the H.264 file in it. The user waits for a full export and gets nothing. In `McpToolbox.cs` the H.264 file stays, but the call reports an error.
+- **Fix:** (1) check once per run, off the UI thread, whether HEVC works, and cache the answer. Listing encoders (`MFTEnumEx`) is not proof: macOS encodes one throwaway frame (ADR-64). The size limit can differ too, so test the export's real size before starting. (2) Without HEVC, disable the `HEVC` and `Both` pills and say why under them. A saved Quick Export setting or an MCP call that asks for HEVC gets a clear message before any encoding. Never switch codec silently. (3) If HEVC still fails in the second pass of `Both`, keep and move the H.264 file and say that only HEVC failed. (4) Show a readable message instead of the raw HRESULT text; the log keeps the details. New strings go in the catalog in all 15 languages.
+- **Also check:** `Run` in `ProjectExporter.cs` opens the audio and creates the writer before its `try`, and the `VideoFileWriter` constructor does not clean up when it throws. After this failure the audio files and the output file may stay open until a collection (locked project, scratch folder not deleted).
+- **Tests:** a fake "no HEVC" answer: pills disabled, Quick Export and MCP refused with the message, `Both` with a failing second pass keeps the H.264 file. After a failed writer, the output and audio files can be deleted at once.
 
 ### MP3 (do this first)
 - WAV works in the same mixer, so the problem is in how MP3 is read. It is probably not only variable bitrate, since the highest preset fails too.
@@ -50,7 +59,8 @@ The reporter answered: https://github.com/maitrungduc1410/NativeScreen/issues/4.
 - **Bitrate:** `TargetMp4Bitrate` gives about 30 Mbps for Studio at 2160p60 and 10 Mbps at 1080p60. On macOS this number feeds the size estimate and the software lane, while the hardware lane encodes at constant quality (0.87 for Studio). Windows uses it as the real average bitrate, so difficult frames cannot get more. macOS already met this: a tight average bitrate starved the keyframes and blurred text for the whole GOP (comment in `HardwareVideoExporter.swift`, where `kVTCompressionPropertyKey_Quality` is set). For comparison, the other recorder uses 80 Mbps above 1440p and 30 Mbps at 1080p for its best quality, High profile, and tries the software encoder first on Windows.
 - **Try:** quality-based VBR (`AVEncCommonRateControlMode_Quality` with `AVEncCommonQuality`) through the sink writer's encoder parameters, else a higher average for Studio. Do not change `ExportEstimator.TargetMp4Bitrate` itself: the size estimate uses it and it must match macOS. If files get larger than the estimate range, tell the writer.
 - **GPU encoder:** the GT 730 is old, its encoder (if the card has one) is weak, and 2160p60 may be beyond it. Log which encoder the sink writer chose, and compare hardware and software on the same export.
-- **Scaling:** if the screen is 1080p, a 2160p export enlarges it with bilinear filtering (`DrawScreen` uses Lanczos only to shrink), which looks soft. macOS also enlarges without Lanczos. Measure this separately with a lossless frame from the compositor: if that frame is already soft, the encoder is not the cause. Changing the filter is a decision for both platforms.
+- **Scaling, now more likely:** the screen is 1080p, so a 2160p export enlarges it with bilinear filtering (`DrawScreen` uses Lanczos only to shrink), which looks soft, and 1080p looked much better to them. 2160p also gets about a quarter fewer bits per pixel than 1080p, so test both causes. macOS also enlarges without Lanczos. Measure this separately with a lossless frame from the compositor: if that frame is already soft, the encoder is not the cause. Changing the filter is a decision for both platforms.
+- **Crop skips Lanczos (difference from macOS):** `DrawScreen` in `FrameCompositor.Compose.cs` uses Lanczos only when the crop is the full screen. macOS crops first and then uses it. A cropped recording that is scaled down, as in a 1080p export with padding, is therefore softer on Windows. The reporter crops the taskbar, so this affects them at 1080p, not at 2160p. Fix: apply Lanczos to the cropped area too, and include the crop in the `Downscaled` cache key. Add a cropped case to the parity frames.
 - **Measure:** SSIM of the exported frame against the compositor frame on small text, before and after each change, at 1080p and 2160p, still and during a zoom, plus file size and export time.
 
 ### CPU or GPU option
