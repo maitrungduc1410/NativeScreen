@@ -315,7 +315,21 @@ nonisolated enum AutoMaskScanner {
         }
     }
 
-    @concurrent static func privateText(in frame: Frame, customPhrases: [String]) async -> [Hit] {
+    static func privateText(in frame: Frame, customPhrases: [String]) async -> [Hit] {
+        await onVisionQueue { findPrivateText(in: frame, customPhrases: customPhrases) }
+    }
+
+    private static let visionQueue = DispatchQueue(label: "com.dmai.NativeScreen.private-regions", qos: .default, attributes: .concurrent)
+
+    /// Vision blocks its caller while threads of its own do the work. Off Swift's few shared threads that holds up nobody
+    /// else, and at default priority nothing urgent waits for those threads.
+    static func onVisionQueue<Found: Sendable>(_ work: @escaping @Sendable () -> Found) async -> Found {
+        await withCheckedContinuation { continuation in
+            visionQueue.async { continuation.resume(returning: autoreleasepool(invoking: work)) }
+        }
+    }
+
+    private static func findPrivateText(in frame: Frame, customPhrases: [String]) -> [Hit] {
         let aspect = frame.aspect
         let handler = VNImageRequestHandler(cvPixelBuffer: frame.buffer, orientation: frame.orientation)
         let parts = tiles.map { tile -> [Piece] in

@@ -3948,6 +3948,7 @@ public final class ProjectSession: Identifiable {
         store.noteUsed(tier)
         store.beginUse(tier)
         defer { store.endUse(tier) }
+        let showProgress = { @MainActor [weak self] (share: Double) in self?.transcriptProgress01 = share }
         return try await WhisperTranscriber.transcribe(
             audioURL: audioURL,
             tier: tier,
@@ -3955,7 +3956,7 @@ public final class ProjectSession: Identifiable {
             prompt: prompt,
             maxDurationMs: maxDurationMs
         ) { share in
-            Task { @MainActor [weak self] in self?.transcriptProgress01 = share }
+            Task { await showProgress(share) }
         }
     }
 

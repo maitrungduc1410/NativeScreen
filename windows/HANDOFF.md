@@ -49,6 +49,8 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
   6. `FaceMaskScanner.regions` (pure, Core) with `Trace.cuts`, and its `scan` with the face detector already used on Windows.
      Measure whether that detector needs the frame in parts for small faces. Vision gives face boxes of the whole frame
      even for a part.
+     The Mac runs its detectors on a queue of their own at default priority, since they block the calling thread. Keep them
+     off the UI thread here as well. The other warning fixes from 2026-12-26 are Swift only, nothing to port.
   7. Session: partial results while scanning, share done in the inspector, 600 ms pause while typing phrases, a scan goes on
      when the switch is turned off, video export, frame export and `render_frame` wait for it and fail if it failed.
 - **MCP:** `get_project` info has `isScanningSensitiveData` and `isScanningFaces`. `scan_sensitive_data` and `scan_faces`

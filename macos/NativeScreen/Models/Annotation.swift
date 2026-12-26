@@ -447,25 +447,25 @@ public struct AnnotationItem: Codable, Equatable, Hashable, Identifiable, Sendab
 
     // MARK: Limits (shared by the inspector, the canvas handles and the decoder)
 
-    public static let fontSizeRange: ClosedRange<Double> = 0.015...0.2
-    public static let maxWidthRange: ClosedRange<Double> = 0.1...1.0
-    public static let strokeRange: ClosedRange<Double> = 0.002...0.03
-    public static let bendRange: ClosedRange<Double> = -0.8...0.8
-    public static let animationRange: ClosedRange<Double> = 0.0...1500.0
+    public nonisolated static let fontSizeRange: ClosedRange<Double> = 0.015...0.2
+    public nonisolated static let maxWidthRange: ClosedRange<Double> = 0.1...1.0
+    public nonisolated static let strokeRange: ClosedRange<Double> = 0.002...0.03
+    public nonisolated static let bendRange: ClosedRange<Double> = -0.8...0.8
+    public nonisolated static let animationRange: ClosedRange<Double> = 0.0...1500.0
     public static let sizeRange: ClosedRange<Double> = 0.01...1.5
-    public static let cornerRange: ClosedRange<Double> = 0.0...0.1
+    public nonisolated static let cornerRange: ClosedRange<Double> = 0.0...0.1
 
     public static func defaultColor(for kind: AnnotationKind) -> String {
         kind == .text ? defaultTextColor : defaultArrowColor
     }
 
-    public static func clampedFontSize(_ v: Double) -> Double { min(fontSizeRange.upperBound, max(fontSizeRange.lowerBound, v)) }
-    public static func clampedMaxWidth(_ v: Double) -> Double { min(maxWidthRange.upperBound, max(maxWidthRange.lowerBound, v)) }
-    public static func clampedStroke(_ v: Double) -> Double { min(strokeRange.upperBound, max(strokeRange.lowerBound, v)) }
-    public static func clampedBend(_ v: Double) -> Double { min(bendRange.upperBound, max(bendRange.lowerBound, v)) }
-    public static func clampedAnimation(_ v: Double) -> Double { min(animationRange.upperBound, max(animationRange.lowerBound, v)) }
+    public nonisolated static func clampedFontSize(_ v: Double) -> Double { min(fontSizeRange.upperBound, max(fontSizeRange.lowerBound, v)) }
+    public nonisolated static func clampedMaxWidth(_ v: Double) -> Double { min(maxWidthRange.upperBound, max(maxWidthRange.lowerBound, v)) }
+    public nonisolated static func clampedStroke(_ v: Double) -> Double { min(strokeRange.upperBound, max(strokeRange.lowerBound, v)) }
+    public nonisolated static func clampedBend(_ v: Double) -> Double { min(bendRange.upperBound, max(bendRange.lowerBound, v)) }
+    public nonisolated static func clampedAnimation(_ v: Double) -> Double { min(animationRange.upperBound, max(animationRange.lowerBound, v)) }
     public static func clampedSize(_ v: Double) -> Double { min(sizeRange.upperBound, max(sizeRange.lowerBound, v)) }
-    public static func clampedCorner(_ v: Double) -> Double { min(cornerRange.upperBound, max(cornerRange.lowerBound, v)) }
+    public nonisolated static func clampedCorner(_ v: Double) -> Double { min(cornerRange.upperBound, max(cornerRange.lowerBound, v)) }
     /// -180 < degrees <= 180.
     public static func normalizedRotation(_ v: Double) -> Double {
         guard v.isFinite else { return 0 }

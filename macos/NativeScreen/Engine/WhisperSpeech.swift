@@ -48,10 +48,10 @@ public enum WhisperModelTier: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var fileName: String { "ggml-\(rawValue).bin" }
+    public nonisolated var fileName: String { "ggml-\(rawValue).bin" }
 
     /// Exact file sizes. A file of any other size is a partial or broken download.
-    public var byteCount: Int64 {
+    public nonisolated var byteCount: Int64 {
         switch self {
         case .base: return 147_951_465
         case .small: return 487_601_967
@@ -466,7 +466,7 @@ private final class ProgressTracker: @unchecked Sendable {
     }
 }
 
-private final class CancelFlag: @unchecked Sendable {
+private nonisolated final class CancelFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
 

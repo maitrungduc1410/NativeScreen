@@ -113,7 +113,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2710;
-				LastUpgradeCheck = 2710;
+				LastUpgradeCheck = 2730;
 				TargetAttributes = {
 					2BB19C5D308CE10F008F49EA = {
 						CreatedOnToolsVersion = 27.1;

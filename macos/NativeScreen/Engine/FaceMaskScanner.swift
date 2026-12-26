@@ -237,7 +237,11 @@ nonisolated enum FaceMaskScanner {
 
     /// The whole frame for large faces, then six overlapping parts for avatars and people far away, which are too few
     /// pixels once Vision has scaled a whole screen down.
-    @concurrent static func faces(in frame: AutoMaskScanner.Frame) async -> [CGRect] {
+    static func faces(in frame: AutoMaskScanner.Frame) async -> [CGRect] {
+        await AutoMaskScanner.onVisionQueue { findFaces(in: frame) }
+    }
+
+    private static func findFaces(in frame: AutoMaskScanner.Frame) -> [CGRect] {
         let handler = VNImageRequestHandler(cvPixelBuffer: frame.buffer, orientation: frame.orientation)
         let areas = [CGRect(x: 0, y: 0, width: 1, height: 1)] + [0, 0.3, 0.6].flatMap { x in [0, 0.45].map { CGRect(x: x, y: $0, width: 0.4, height: 0.55) } }
         let requests = areas.map { area -> VNDetectFaceRectanglesRequest in

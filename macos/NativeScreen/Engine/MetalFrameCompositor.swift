@@ -2635,7 +2635,7 @@ public final class MetalFrameCompositor {
 // MARK: - Hex Color Helper
 
 extension CIColor {
-    convenience init(hexString: String) {
+    nonisolated convenience init(hexString: String) {
         let cleaned = hexString.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var rgb: UInt64 = 0
         Scanner(string: cleaned).scanHexInt64(&rgb)

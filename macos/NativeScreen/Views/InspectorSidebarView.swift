@@ -2136,7 +2136,7 @@ public struct InspectorSidebarView: View {
                     InstantTooltipButton(tooltip: "Pick a color on screen", edge: .top, size: 28, cornerRadius: 7, action: {
                         NSColorSampler().show { picked in
                             guard let picked, let hex = picked.sRGBHexString else { return }
-                            session.mutate { $0.camera.chromaKeyColor = hex }
+                            Task { @MainActor in session.mutate { $0.camera.chromaKeyColor = hex } }
                         }
                     }) {
                         Image(systemName: "eyedropper").font(.system(size: 12.5)).foregroundStyle(.ink.opacity(0.85))
@@ -6684,7 +6684,6 @@ public struct InspectorSidebarView: View {
         }
     }
 
-    @ViewBuilder
     /// Click circle color: swatch with the picker popover, a hex box and a wand for a random color, as for the
     /// solid background.
     private var clickCircleColorRow: some View {
