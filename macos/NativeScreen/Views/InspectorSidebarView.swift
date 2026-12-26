@@ -843,13 +843,17 @@ public struct InspectorSidebarView: View {
                 )
 
                 if session.document.background.hideSensitiveData {
-                    if session.isScanningSensitiveData {
+                    if let progress = session.sensitiveScanProgress {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
                             Text("Scanning recording for sensitive data on device...")
                                 .font(.system(size: 12, weight: .regular))
                                 .foregroundStyle(.ink.opacity(0.75))
+                            Spacer(minLength: 0)
+                            Text(progress, format: .percent.precision(.fractionLength(0)))
+                                .font(.system(size: 12, weight: .regular).monospacedDigit())
+                                .foregroundStyle(.ink.opacity(0.55))
                         }
                     }
 
@@ -973,13 +977,17 @@ public struct InspectorSidebarView: View {
                 )
 
                 if session.document.background.hideFaces {
-                    if session.isScanningFaces {
+                    if let progress = session.faceMaskScanProgress {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
                             Text("Detecting faces in recording on device...")
                                 .font(.system(size: 12, weight: .regular))
                                 .foregroundStyle(.ink.opacity(0.75))
+                            Spacer(minLength: 0)
+                            Text(progress, format: .percent.precision(.fractionLength(0)))
+                                .font(.system(size: 12, weight: .regular).monospacedDigit())
+                                .foregroundStyle(.ink.opacity(0.55))
                         }
                     }
 

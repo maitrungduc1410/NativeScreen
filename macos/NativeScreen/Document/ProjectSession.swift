@@ -70,8 +70,8 @@ public final class ProjectSession: Identifiable {
     /// 0...1 while the webcam is being scanned for faces, `nil` otherwise.
     public private(set) var faceScanProgress: Double?
     @ObservationIgnored private var faceScanTask: Task<Void, Never>?
-    /// Set by the preview to redraw when the face track arrives.
-    @ObservationIgnored public var onFaceTrackChanged: (() -> Void)?
+    /// Set by the preview to redraw when a scan of the recording (faces, private text) brings something new.
+    @ObservationIgnored public var onScanResultChanged: (() -> Void)?
     /// Hover highlights read from the screen video (ADR-108), in source ms; empty until scanned or loaded.
     public private(set) var hoverChangeTimesMs: [Double] = []
     /// Fraction done while the screen video is scanned for hover highlights (not while the saved file loads).
@@ -79,8 +79,19 @@ public final class ProjectSession: Identifiable {
     @ObservationIgnored private var hoverScanTask: Task<Void, Never>?
     @ObservationIgnored private var hasHoverChanges = false
     public var transcriptErrorMessage: String?
-    public var isScanningSensitiveData: Bool = false
-    public var isScanningFaces: Bool = false
+    /// Private text and faces in the screen video (ADR-127). Drawn over by the compositor, never on the timeline.
+    @ObservationIgnored private var privateRegions: PrivateRegions?
+    /// Found so far by a first scan, so the start of the recording is covered while the rest is being read.
+    @ObservationIgnored private var partialPrivateText: [PrivateRegions.Region]?
+    @ObservationIgnored private var partialFaces: [PrivateRegions.Region]?
+    @ObservationIgnored private var sensitiveScanPhrases: [String] = []
+    /// 0...1 while the recording is read for Hide sensitive data / Hide faces, `nil` otherwise.
+    public private(set) var sensitiveScanProgress: Double?
+    public private(set) var faceMaskScanProgress: Double?
+    public var isScanningSensitiveData: Bool { sensitiveScanProgress != nil }
+    public var isScanningFaces: Bool { faceMaskScanProgress != nil }
+    @ObservationIgnored private var sensitiveScanTask: Task<Void, Never>?
+    @ObservationIgnored private var faceMaskScanTask: Task<Void, Never>?
     /// The inspector is recording the keys for a shortcut segment; the editor's own key shortcuts stand aside until it ends.
     public var isRecordingShortcutKeys: Bool = false
     public var isRecordingVoiceover: Bool = false
@@ -260,6 +271,10 @@ public final class ProjectSession: Identifiable {
         keyEvents: [KeyStrokeEvent] = []
     ) {
         var cleanedDoc = document
+        // Hide sensitive data and Hide faces used to put their masks on the timeline (ADR-127).
+        for index in cleanedDoc.timeline.maskTracks.indices {
+            cleanedDoc.timeline.maskTracks[index].items.removeAll { $0.isAutoSensitiveMask || $0.isAutoFaceMask }
+        }
         cleanedDoc.timeline.maskTracks.removeAll { $0.items.isEmpty }
         // A project without a transcript starts on the Whisper model that is on this Mac (the most recently used of
         // several), not on the default Small that may not be downloaded. One with a transcript keeps the model it used.
@@ -1906,7 +1921,7 @@ public final class ProjectSession: Identifiable {
                 try? data.write(to: target, options: .atomic)
             }
             self.faceTrack = FaceTrack(stored: stored)
-            self.onFaceTrackChanged?()
+            self.onScanResultChanged?()
         }
         faceScanProgress = 0.0
     }
@@ -4193,18 +4208,16 @@ public final class ProjectSession: Identifiable {
         }
     }
 
-    // MARK: - AI Sensitive Data OCR (`VNRecognizeTextRequest`) & Face Blur (`VNDetectFaceRectanglesRequest`)
+    // MARK: - Hide sensitive data & Hide faces (ADR-127)
 
     public func setHideSensitiveData(enabled: Bool) {
-        mutate { doc in
-            doc.background.hideSensitiveData = enabled
-            if !enabled {
-                Self.replaceAutoMasks(in: &doc.timeline, where: { $0.isAutoSensitiveMask }, with: [])
-            }
-        }
-        if enabled {
-            rescanSensitiveDataMasks()
-        }
+        mutate { $0.background.hideSensitiveData = enabled }
+        ensurePrivateRegions()
+    }
+
+    public func setHideFaces(enabled: Bool) {
+        mutate { $0.background.hideFaces = enabled }
+        ensurePrivateRegions()
     }
 
     public func updateSensitiveDataCustomPhrases(_ rawCommaString: String) {
@@ -4212,95 +4225,138 @@ public final class ProjectSession: Identifiable {
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        mutate { doc in
-            doc.background.sensitiveDataCustomPhrases = phrases
-        }
-        if document.background.hideSensitiveData {
-            rescanSensitiveDataMasks()
-        }
+        guard phrases != document.background.sensitiveDataCustomPhrases else { return }
+        // Called for every letter typed: the scan waits for a pause.
+        mutate { $0.background.sensitiveDataCustomPhrases = phrases }
+        ensurePrivateRegions(afterMs: 600)
     }
 
-    public func rescanSensitiveDataMasks() {
-        guard !isScanningSensitiveData else { return }
-        isScanningSensitiveData = true
-        let url = videoFileURL
-        let durMs = metadata.durationMs
+    /// Changes when `ensurePrivateRegions` may have something to do, also after undo or an edit by an agent.
+    public var privateRegionsNeed: [String]? {
+        guard document.background.hideSensitiveData || document.background.hideFaces else { return nil }
+        return [document.background.hideSensitiveData ? "text" : "", document.background.hideFaces ? "faces" : ""]
+            + document.background.sensitiveDataCustomPhrases
+    }
+
+    private var privateRegionsFileURL: URL {
+        packageURL.appendingPathComponent("assets", isDirectory: true).appendingPathComponent("private-regions.json")
+    }
+
+    private var hasPrivateText: Bool {
+        privateRegions?.text != nil && privateRegions?.phrases == document.background.sensitiveDataCustomPhrases
+    }
+
+    /// What to cover in the frame at `sourceMs`, top-left `[0, 1]` of the whole screen video. Faces are circles, given by the
+    /// boxes around them.
+    func privateBoxes(atSourceMs sourceMs: Double) -> (text: [CGRect], faces: [CGRect]) {
+        let background = document.background
+        guard background.hideSensitiveData || background.hideFaces else { return ([], []) }
+        return (background.hideSensitiveData ? PrivateRegions.boxes(of: privateRegions?.text ?? partialPrivateText, at: sourceMs) : [],
+                background.hideFaces ? PrivateRegions.circles(of: privateRegions?.faces ?? partialFaces, at: sourceMs) : [])
+    }
+
+    /// Loads what an earlier scan found, or scans the screen video for what the switches need. A scan goes on when its
+    /// switch is turned off, so turning it on again shows the result at once.
+    public func ensurePrivateRegions(afterMs delayMs: Int = 0) {
+        let background = document.background
+        guard background.hideSensitiveData || background.hideFaces,
+              let bytes = try? videoFileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return }
+        if privateRegions == nil {
+            let saved = (try? Data(contentsOf: privateRegionsFileURL)).flatMap { try? JSONDecoder().decode(PrivateRegions.self, from: $0) }
+            privateRegions = saved.flatMap { $0.isValid && $0.videoBytes == bytes ? $0 : nil } ?? PrivateRegions(videoBytes: bytes)
+            onScanResultChanged?()
+        }
+        if background.hideSensitiveData { scanPrivateText(afterMs: delayMs) }
+        if background.hideFaces { scanFaces() }
+    }
+
+    /// Starts over when the phrases changed under a running scan. The earlier result covers the preview until then.
+    private func scanPrivateText(afterMs delayMs: Int) {
         let phrases = document.background.sensitiveDataCustomPhrases
-
-        Task { @MainActor [weak self] in
-            guard let self = self else { return }
-            let detected = await LocalOnDeviceMediaIntelligence.detectSensitiveDataMasks(
-                videoURL: url,
-                durationMs: durMs,
-                customPhrases: phrases
-            )
-            self.isScanningSensitiveData = false
-            guard self.document.background.hideSensitiveData else { return }
-
-            self.mutate { doc in
-                Self.replaceAutoMasks(in: &doc.timeline, where: { $0.isAutoSensitiveMask }, with: detected)
-            }
+        if sensitiveScanTask != nil {
+            guard phrases != sensitiveScanPhrases else { return }
+            sensitiveScanTask?.cancel()
+            sensitiveScanTask = nil
+            sensitiveScanProgress = nil
+            partialPrivateText = nil
+        }
+        guard !hasPrivateText else { return }
+        let isFirst = privateRegions?.text == nil
+        let url = videoFileURL, durationMs = metadata.durationMs
+        sensitiveScanPhrases = phrases
+        sensitiveScanProgress = 0
+        sensitiveScanTask = Task { [weak self] in
+            if delayMs > 0 { try? await Task.sleep(for: .milliseconds(delayMs)) }
+            guard !Task.isCancelled else { return }
+            let found = await AutoMaskScanner.scan(videoURL: url, durationMs: durationMs, find: { frame, known in
+                await AutoMaskScanner.privateText(in: frame, customPhrases: phrases + Array(known))
+            }, progress: { [weak self] fraction, regions in
+                await self?.showScan(isFaces: false, fraction: fraction, regions: isFirst ? regions : nil) ?? false
+            })
+            guard let self, !Task.isCancelled else { return }
+            self.sensitiveScanTask = nil
+            self.sensitiveScanProgress = nil
+            self.partialPrivateText = nil
+            guard let found else { return }
+            self.privateRegions?.text = found
+            self.privateRegions?.phrases = phrases
+            self.savePrivateRegions()
         }
     }
 
-    public func setHideFaces(enabled: Bool) {
-        mutate { doc in
-            doc.background.hideFaces = enabled
-            if !enabled {
-                Self.replaceAutoMasks(in: &doc.timeline, where: { $0.isAutoFaceMask }, with: [])
-            }
+    /// `false` stops the scan: its session is gone, or a newer scan took over.
+    private func showScan(isFaces: Bool, fraction: Double, regions: [PrivateRegions.Region]?) -> Bool {
+        guard !Task.isCancelled else { return false }
+        if isFaces {
+            faceMaskScanProgress = fraction
+            partialFaces = regions
+        } else {
+            sensitiveScanProgress = fraction
+            partialPrivateText = regions
         }
-        if enabled {
-            rescanFaceMasks()
+        onScanResultChanged?()
+        return true
+    }
+
+    private func savePrivateRegions() {
+        onScanResultChanged?()
+        guard let privateRegions, let data = try? JSONEncoder().encode(privateRegions) else { return }
+        let fileURL = privateRegionsFileURL
+        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    /// Everything that leaves the app waits for this. Throws rather than let a picture out with nothing covered.
+    public func waitForPrivateRegions() async throws {
+        ensurePrivateRegions()
+        let background = document.background
+        while (background.hideSensitiveData && sensitiveScanTask != nil) || (background.hideFaces && faceMaskScanTask != nil) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard (!background.hideSensitiveData || hasPrivateText) && (!background.hideFaces || privateRegions?.faces != nil) else {
+            throw NSError(domain: "NativeScreenExport", code: -9, userInfo: [
+                NSLocalizedDescriptionKey: String(localized: "The recording could not be checked for sensitive data. Try again, or turn off Hide sensitive data and Hide faces."),
+            ])
         }
     }
 
-    public func rescanFaceMasks() {
-        guard !isScanningFaces else { return }
-        isScanningFaces = true
-        let url = videoFileURL
-        let durMs = metadata.durationMs
-
-        Task { @MainActor [weak self] in
-            guard let self = self else { return }
-            let detected = await LocalOnDeviceMediaIntelligence.detectFaceMasks(
-                videoURL: url,
-                durationMs: durMs
-            )
-            self.isScanningFaces = false
-            guard self.document.background.hideFaces else { return }
-
-            self.mutate { doc in
-                Self.replaceAutoMasks(in: &doc.timeline, where: { $0.isAutoFaceMask }, with: detected)
+    private func scanFaces() {
+        guard privateRegions?.faces == nil, faceMaskScanTask == nil else { return }
+        let url = videoFileURL, durationMs = metadata.durationMs
+        faceMaskScanProgress = 0
+        faceMaskScanTask = Task { [weak self] in
+            let found = await FaceMaskScanner.scan(videoURL: url, durationMs: durationMs) { [weak self] fraction, regions in
+                await self?.showScan(isFaces: true, fraction: fraction, regions: regions) ?? false
             }
+            guard let self else { return }
+            self.faceMaskScanTask = nil
+            self.faceMaskScanProgress = nil
+            self.partialFaces = nil
+            guard let found else { return }
+            self.privateRegions?.faces = found
+            self.savePrivateRegions()
         }
     }
-
-    /// Swaps one kind of automatic mask for a fresh scan. A track never holds two masks at the same time, so the scan's
-    /// masks are packed into as few new tracks as fit them (two regions on screen together go on two tracks), and a
-    /// track the old masks leave empty is removed. User masks and their tracks are left alone (spec/06 ADR-91).
-    static func replaceAutoMasks(in timeline: inout TimelineConfig, where isKind: (MaskItem) -> Bool, with detected: [MaskItem]) {
-        timeline.maskTracks.removeAll { track in
-            !track.items.isEmpty && track.items.allSatisfy(isKind)
-        }
-        for index in timeline.maskTracks.indices {
-            timeline.maskTracks[index].items.removeAll(where: isKind)
-        }
-
-        var lanes: [[MaskItem]] = []
-        for item in detected.sorted(by: { $0.sourceStartMs < $1.sourceStartMs }) {
-            if let lane = lanes.firstIndex(where: { ($0.last?.sourceEndMs ?? 0) <= item.sourceStartMs }) {
-                lanes[lane].append(item)
-            } else {
-                lanes.append([item])
-            }
-        }
-        for items in lanes {
-            let name = timeline.maskTracks.isEmpty ? "Masks" : "Masks \(timeline.maskTracks.count + 1)"
-            timeline.maskTracks.append(MaskTrack(name: name, isHidden: false, items: items))
-        }
-    }
-
     // MARK: - Camera Layouts Track Actions
 
     public func activeCameraLayoutSegment(atSourceMs sourceMs: Double) -> CameraLayoutSegment? {

@@ -1036,6 +1036,7 @@ public final class HardwareVideoExporter {
         try Task.checkCancellation()
         await session.waitForFaceTrack()
         await session.waitForHoverChanges()
+        try await session.waitForPrivateRegions()
 
         let sourceW = Double(session.metadata.captureTarget.pixelSize.width)
         let sourceH = Double(session.metadata.captureTarget.pixelSize.height)

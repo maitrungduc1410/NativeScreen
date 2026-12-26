@@ -34,6 +34,7 @@ enum ProjectVerification {
         let session = try ProjectSession.load(from: package)
         let scanStart = Date()
         await session.waitForHoverChanges()
+        try? await session.waitForPrivateRegions()
         let scanSeconds = Date().timeIntervalSince(scanStart)
         var report: [String: Any] = ["project": package.deletingPathExtension().lastPathComponent,
                                      "timelineMs": session.timeMapper.totalTimelineDurationMs]

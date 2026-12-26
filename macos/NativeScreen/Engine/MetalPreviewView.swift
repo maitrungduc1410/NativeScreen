@@ -131,7 +131,7 @@ public struct MetalPreviewView: NSViewRepresentable, Animatable {
             compositor?.realtimePersonSegmenter.onMaskUpdated = { [weak self] in
                 self?.mtkView?.needsDisplay = true
             }
-            session.onFaceTrackChanged = { [weak self] in
+            session.onScanResultChanged = { [weak self] in
                 self?.mtkView?.needsDisplay = true
             }
         }
@@ -162,7 +162,7 @@ public struct MetalPreviewView: NSViewRepresentable, Animatable {
             loadedBgMusicURL = nil
             loadedWebcamURL = nil
             compositor?.realtimePersonSegmenter.onMaskUpdated = nil
-            session.onFaceTrackChanged = nil
+            session.onScanResultChanged = nil
         }
 
         func attach(mtkView: MTKView) {

@@ -55,6 +55,8 @@ public final class MetalFrameCompositor {
         let framePtr: ObjectIdentifier?
         let sourceTimeQuantized: Int
         let masks: [MaskItem]
+        let privateText: [CGRect]
+        let privateFaces: [CGRect]
         let cropRect01: Rect01
     }
 
@@ -154,6 +156,7 @@ public final class MetalFrameCompositor {
 
         // --- PASS 2: Cached Source Screen Frame + Atomic Multi-Track Blur & Spotlight Masks ---
         let activeMasks = session.activeMasks(atSourceMs: sourceTimeMs)
+        let privateBoxes = session.privateBoxes(atSourceMs: sourceTimeMs)
         let crop01 = doc.canvas.cropRect01
         cursorState.position01 = MotionGeometry.cropped(cursorState.position01, by: crop01)
         cursorState.clickWaves = cursorState.clickWaves.map {
@@ -164,6 +167,8 @@ public final class MetalFrameCompositor {
             framePtr: sourceVideoFrame.map { ObjectIdentifier($0) },
             sourceTimeQuantized: hasAnimatedMaskKeyframes ? Int(round(sourceTimeMs / 16.0)) : 0,
             masks: activeMasks,
+            privateText: privateBoxes.text,
+            privateFaces: privateBoxes.faces,
             cropRect01: crop01
         )
 
@@ -184,8 +189,10 @@ public final class MetalFrameCompositor {
             }
             let screenExtent = rawScreen.extent
 
+            // Under the user's masks, so a spotlight dims what is covered here like everything around it.
+            let coveredScreen = coverPrivateRegions(in: rawScreen, text: privateBoxes.text, faces: privateBoxes.faces)
             var computed = applyMultiTrackMasks(
-                to: rawScreen,
+                to: coveredScreen,
                 screenExtent: screenExtent,
                 activeMasks: activeMasks,
                 sourceTimeMs: sourceTimeMs
@@ -921,6 +928,55 @@ public final class MetalFrameCompositor {
         return scaled
             .transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY))
             .cropped(to: targetRect)
+    }
+
+    /// Blurs what Hide sensitive data and Hide faces found (ADR-127). A page of settings has dozens of boxes, so the
+    /// picture is blurred once and shows through a single stencil, instead of one blur per box.
+    private func coverPrivateRegions(in screen: CIImage, text: [CGRect], faces: [CGRect]) -> CIImage {
+        guard !text.isEmpty || !faces.isEmpty else { return screen }
+        let extent = screen.extent
+        func covered(_ image: CIImage, _ boxes: [CGRect], areCircles: Bool) -> CIImage {
+            var stencil: CIImage?
+            var tallest: CGFloat = 0, around = CGRect.null
+            for box in boxes {
+                let rect = CGRect(x: extent.minX + box.minX * extent.width, y: extent.minY + (1 - box.maxY) * extent.height,
+                                  width: box.width * extent.width, height: box.height * extent.height)
+                let visible = rect.integral.intersection(extent)
+                guard !visible.isNull, visible.width > 1, visible.height > 1 else { continue }
+                // Circles glide by less than a pixel per frame, so they are not rounded to whole pixels.
+                let filter = areCircles
+                    ? CIFilter(name: "CIRadialGradient", parameters: [
+                        "inputCenter": CIVector(x: rect.midX, y: rect.midY),
+                        "inputRadius0": max(0, rect.height / 2 - 1.5), "inputRadius1": rect.height / 2,
+                        "inputColor0": CIColor.white, "inputColor1": CIColor.clear,
+                    ])
+                    : CIFilter(name: "CIRoundedRectangleGenerator", parameters: [
+                        "inputExtent": CIVector(cgRect: visible),
+                        "inputRadius": min(min(visible.width, visible.height) / 2, 8 * extent.height / 900),
+                        "inputColor": CIColor.white,
+                    ])
+                guard let shape = filter?.outputImage?.cropped(to: visible) else { continue }
+                stencil = stencil.map { shape.composited(over: $0) } ?? shape
+                tallest = max(tallest, visible.height)
+                around = around.union(visible)
+            }
+            guard let stencil else { return image }
+            // Strong enough that the largest thing covered cannot be read, also a heading. A face keeps a hint of its colors,
+            // which looks less like a hole in the picture.
+            let sigma = areCircles ? min(160, max(12, tallest * 0.16)) : min(160, max(40, tallest * 0.6))
+            let scale: CGFloat = 0.25
+            let blurred = image
+                .cropped(to: around.insetBy(dx: -sigma * 2.5, dy: -sigma * 2.5).intersection(extent))
+                .clampedToExtent()
+                .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                .applyingGaussianBlur(sigma: sigma * scale)
+                .transformed(by: CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+                .cropped(to: around)
+            return blurred.applyingFilter("CIBlendWithAlphaMask", parameters: [
+                kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: stencil,
+            ]).cropped(to: extent)
+        }
+        return covered(covered(screen, faces, areCircles: true), text, areCircles: false)
     }
 
     private func applyMultiTrackMasks(

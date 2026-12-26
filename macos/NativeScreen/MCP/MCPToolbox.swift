@@ -318,6 +318,8 @@ final class MCPToolbox {
             "shortcuts": shortcuts,
             "transcriptWordCount": words,
             "isGeneratingTranscript": session.isGeneratingTranscript,
+            "isScanningSensitiveData": session.isScanningSensitiveData,
+            "isScanningFaces": session.isScanningFaces,
         ]
         if let error = session.transcriptErrorMessage { info["transcriptError"] = error }
         return ["info": info, "document": document]
@@ -736,6 +738,7 @@ final class MCPToolbox {
         if let ms = args.double("timelineMs") {
             session.seek(toTimelineMs: ms)
         }
+        try await session.waitForPrivateRegions()
         let height = Double(max(240, min(4320, args.int("height") ?? defaultHeight)))
         guard let image = await session.renderCurrentCompositedCGImage(targetHeight: height) else {
             throw MCPToolError("Could not render the frame.")

@@ -148,6 +148,7 @@ Every video frame at source timestamp $t$ is composited on the GPU in a determin
 
 ### Pass 2: Multi-Track Sensitive Data Masks & Spotlights (Pre-Screen Space)
 - Applied directly in unzoomed source screen space **before** camera zoom/pan or cursor rendering, so masks remain 100% locked to the underlying screen content even while the camera zooms and pans:
+  - **Hide sensitive data / Hide faces:** first, under the user's masks. The boxes of text and the circles of faces in `assets/private-regions.json` active at `sourceTimeMs` show one blurred copy of the picture through one stencil. Not part of `maskTracks` (`spec/06` ADR-127).
   - **Blur / Pixelate / Solid Masks:** Interpolate `rect01` from `keyframes` at `sourceTimeMs` and apply Gaussian blur, pixelation, or solid fill clipped to an anti-aliased rounded rectangle (`cornerRadius`).
   - **Spotlight (Highlight) Masks:** Dim the surrounding screen area by `intensity`% while keeping the spotlight rounded rectangle at full brightness.
 

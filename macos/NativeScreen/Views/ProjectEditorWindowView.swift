@@ -912,6 +912,9 @@ public struct ProjectEditorWindowView: View {
         .onChange(of: session.needsHoverChanges, initial: true) { _, _ in
             session.ensureHoverChanges()
         }
+        .onChange(of: session.privateRegionsNeed, initial: true) { _, _ in
+            session.ensurePrivateRegions(afterMs: 600)
+        }
         .onChange(of: session.pendingEditorCommand) { _, _ in
             performPendingEditorCommand()
         }

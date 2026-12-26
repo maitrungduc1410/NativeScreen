@@ -27,6 +27,48 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-26, Hide sensitive data and Hide faces no longer use the timeline (ADR-127)
+
+### Writer
+- **Why:** the scan filled the timeline with masks (118 on 19 tracks for a 21 s recording) that nobody could edit. Now the
+  switch covers the picture directly, in preview and export, and turning it off shows the original at once. Windows has
+  the old design, and `AutoMaskBuilder` also joins neighboring lines into one jumping mask. Read `spec/06` ADR-127 first.
+- **macOS source:** `Engine/AutoMaskScanner.swift` (`PrivateRegions` and the scan for text) and
+  `Engine/FaceMaskScanner.swift` (faces), both without UI or model types, the section "Hide
+  sensitive data & Hide faces" in `Document/ProjectSession.swift`, `coverPrivateRegions` in
+  `Engine/MetalFrameCompositor.swift`, the two switches in `Views/InspectorSidebarView.swift`.
+- **To port, in this order:**
+  1. `PrivateRegions` with `boxes(at:)` for text and `circle(at:)` for faces, reading and writing `assets/private-regions.json` (format in `spec/02`). A project
+     scanned on a Mac then works on Windows without a scan. Core.
+  2. Drawing: before the user's masks and before the crop, one blur of the picture through one stencil, for text and for
+     faces each. Draw the circles at fractions of a pixel, or they tremble. Add the boxes to
+     the cache key of the masked screen, if there is one.
+  3. Drop mask items with `isAutoSensitiveMask` or `isAutoFaceMask` on open. Remove `AutoMaskBuilder` and its track packing.
+  4. `privateRanges` replaces `SensitivePatterns`. Pure, Core. Some patterns return a group, not the match.
+  5. `scan` with `Trace` and `Follower`, and `regions(from:)`. `OnDeviceMaskScanner` samples every 1 to 2.5 s today.
+  6. `FaceMaskScanner.regions` (pure, Core) with `Trace.cuts`, and its `scan` with the face detector already used on Windows.
+     Measure whether that detector needs the frame in parts for small faces. Vision gives face boxes of the whole frame
+     even for a part.
+  7. Session: partial results while scanning, share done in the inspector, 600 ms pause while typing phrases, a scan goes on
+     when the switch is turned off, video export, frame export and `render_frame` wait for it and fail if it failed.
+- **MCP:** `get_project` info has `isScanningSensitiveData` and `isScanningFaces`. `scan_sensitive_data` and `scan_faces`
+  still turn the switches on.
+- **New string** (in the catalog, all languages): "The recording could not be checked for sensitive data. Try again, ...".
+- **Differs on Windows:** `Windows.Media.Ocr` returns a box per word and has its own size limit
+  (`OcrEngine.MaxImageDimension`). Check 12 pt text on a 4K screen and read the frame in parts if it is missed. The four
+  parts on macOS are a fix for Vision, not a rule. `NAME=value` may come back as one word: cut the box to the value.
+- **Until this is ported** a project saved by the new macOS version opens on Windows with the switch on and nothing covered.
+  Do not release the two apart.
+- **Built on macOS:** both schemes, `--verify-motion` 113 checks passed, leak tests as listed in the ADR.
+- **How to verify:** port the checks after "Hide sensitive data (ADR-127)" in `MotionRegressionChecks.swift`, and replace
+  `TranscriptEditingTests` lines 112 to 178, which test the old joining. Record a `.env` with 20 or more secrets at font
+  size 12, scroll slowly, scroll fast, switch to another file. Expect: no new track, covers that stick to their lines, no
+  secret readable in any frame of the export, the original back at once when the switch is off, no scan when it is on again
+  or the project is reopened.
+  For faces, port the checks after "Hide faces" too and record a music video with several people and cuts. Expect: circles
+  that glide without shaking, change together with the shot, and cover people in the background as well.
+- **Risks / unsure:** scan time on a slow PC.
+
 ## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out, HEVC export fails (Windows only, ready to start)
 
 The reporter answered: https://github.com/maitrungduc1410/NativeScreen/issues/4. Analysis is from macOS, by reading code. Nothing is reproduced yet, so reproduce each problem before fixing it.

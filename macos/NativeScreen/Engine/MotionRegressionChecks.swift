@@ -44,6 +44,69 @@ enum MotionRegressionChecks {
         cropDoc.timeline.zooms[0].manualCenter01.x = 0.7
         let cropLoupe = solver(cropDoc, stationary).evaluate(atTimelineMs: 1000).camera
         try check("crop remaps independent loupe focus", abs(cropLoupe.loupeCenter01.x - 0.9) < 1e-9)
+        // Hide sensitive data (ADR-127): one region per line of text, which follows the line when it moves.
+        typealias Scan = AutoMaskScanner
+        func line(_ text: String, _ y: Double) -> Scan.Hit { Scan.Hit(text: text, box: CGRect(x: 0.18, y: y, width: 0.1, height: 0.025)) }
+        let rows = [line("+1 415-555-0132", 0.118), line("+1 212-555-0187", 0.142), line("sk-test-2345-6789", 0.166)]
+        let still = Scan.regions(from: (0...8).map { Scan.Sample(ms: Double($0) * 1000, hits: rows) }, durationMs: 8000)
+        try check("lines of a code editor get a region each", still.count == 3 && still.allSatisfy { $0.startMs == 0 && $0.endMs == 8000 && $0.points.count == 1 && $0.points[0][4] < 0.03 })
+        let skipped = Scan.regions(from: [0.0, 200, 400, 1000].map { Scan.Sample(ms: $0, hits: $0 == 200 ? [rows[0]] : rows) }, durationMs: 1000)
+        try check("a line skipped once stays covered", skipped.count == 3 && skipped.allSatisfy { $0.startMs == 0 && $0.endMs == 1000 })
+        // A scroll by exactly one line puts every line where another one was.
+        let below = rows.map { line($0.text, $0.box.minY + 0.024) }
+        let scrolled = Scan.regions(from: [Scan.Sample(ms: 0, hits: rows), Scan.Sample(ms: 1000, hits: rows),
+                                           Scan.Sample(ms: 1017, hits: below), Scan.Sample(ms: 3000, hits: below)], durationMs: 3000)
+        try check("a region follows its line", scrolled.count == 3 && scrolled.allSatisfy { $0.points.count == 2 && $0.points[1][0] == 1017 && abs($0.points[1][2] - $0.points[0][2] - 0.024) < 1e-6 })
+        try check("both places are covered around a move", PrivateRegions.boxes(of: scrolled, at: 500).allSatisfy { $0.height < 0.03 }
+            && PrivateRegions.boxes(of: [scrolled[0]], at: 1010).contains { $0.minY < 0.12 && $0.maxY > 0.16 }
+            && PrivateRegions.boxes(of: [scrolled[0]], at: 2000).allSatisfy { $0.minY > 0.14 })
+        let gone = Scan.regions(from: [Scan.Sample(ms: 0, hits: rows), Scan.Sample(ms: 1000, hits: rows), Scan.Sample(ms: 1016, hits: []),
+                                       Scan.Sample(ms: 4000, hits: [])], durationMs: 4000)
+        try check("regions end when the text is gone", gone.count == 3 && gone.allSatisfy { $0.endMs == 1016 } && PrivateRegions.boxes(of: gone, at: 1050).isEmpty)
+        // Hide faces: a measured face shakes by a few pixels, its cover must not.
+        typealias Faces = FaceMaskScanner
+        func face(_ x: Double, _ y: Double, _ size: Double = 0.1) -> CGRect { CGRect(x: x - size / 3.2, y: y - size / 2, width: size / 1.6, height: size) }
+        func shake(_ index: Int) -> Double { [0.003, -0.002, 0.001, -0.003, 0.002][index % 5] }
+        func centers(_ region: Faces.Region, _ times: [Double]) -> [Double] { times.compactMap { region.circle(at: $0).map { Double($0.midX) } } }
+        let walk = Faces.regions(from: (0...50).map { Faces.Sample(ms: Double($0) * 80, faces: [face(0.2 + Double($0) * 0.008 + shake($0), 0.4, 0.1 + shake($0 + 2))]) },
+                                 cuts: [], aspect: 1.6, durationMs: 4000)
+        try check("one face is one path", walk.count == 1 && walk[0].startMs == 0 && walk[0].endMs == 4000)
+        let frames = stride(from: 200.0, through: 3800, by: 1000 / 60).map { $0 }, path = centers(walk[0], frames)
+        let steps = zip(path.dropFirst(), path).map { $0 - $1 }
+        try check("a cover glides", steps.allSatisfy { abs($0 - 0.008 / 80 * 1000 / 60) < 0.0007 })
+        try check("a cover does not lag behind", zip(path, frames).allSatisfy { abs($0 - (0.2 + $1 / 80 * 0.008)) < 0.0025 })
+        let circle = walk[0].circle(at: 2000)!
+        try check("a face is covered by a circle around it", abs(circle.width * 1.6 - circle.height) < 1e-4 && circle.height > 0.14)
+        let photo = Faces.regions(from: (0...20).map { Faces.Sample(ms: Double($0) * 80, faces: [face(0.5 + shake($0) / 3, 0.5)]) }, cuts: [], aspect: 1.6, durationMs: 5000)
+        try check("a photo gets a still cover", photo.count == 1 && photo[0].points.count == 1 && photo[0].endMs == 5000)
+        // The film cuts at 850 ms: another face, near the first one.
+        let everywhere = [Bool](repeating: true, count: AutoMaskScanner.Trace.cutColumns * AutoMaskScanner.Trace.cutRows)
+        let film = Faces.regions(from: (0...20).map { Faces.Sample(ms: Double($0) * 80, faces: [$0 <= 10 ? face(0.4, 0.4) : face(0.44, 0.42)]) },
+                                 cuts: [Faces.Cut(ms: 850, parts: everywhere)], aspect: 1.6, durationMs: 1600)
+        try check("a cut ends a cover", film.count == 2 && film[0].endMs == 850 && film[1].startMs == 850
+            && abs(film[0].circle(at: 840)!.midX - 0.4) < 0.001 && abs(film[1].circle(at: 860)!.midX - 0.44) < 0.001)
+        let away = Faces.regions(from: (0...20).map { Faces.Sample(ms: Double($0) * 80, faces: (6...12).contains($0) ? [] : [face(0.4, 0.4)]) }, cuts: [], aspect: 1.6, durationMs: 1600)
+        try check("a face that turns away stays covered", away.count == 1 && away[0].startMs == 0 && away[0].endMs == 1600)
+        let blink = Faces.regions(from: (0...20).map { Faces.Sample(ms: Double($0) * 80, faces: $0 == 5 ? [face(0.4, 0.4)] : []) }, cuts: [], aspect: 1.6, durationMs: 1600)
+        try check("something that looked like a face once is not covered", blink.isEmpty)
+
+        func secrets(_ text: String, _ phrases: [String] = []) -> [String] {
+            Scan.privateRanges(in: text, customPhrases: phrases).map { (text as NSString).substring(with: $0) }
+        }
+        let expected: [(String, [String])] = [
+            ("DB_PASSWORD=rootpass", ["rootpass"]), ("CLIENT SECRET=someotherthing", ["someotherthing"]),
+            ("SUPERUSER_PASS-9540H0XmogEf", ["9540H0XmogEf"]), ("\"apiKey\": \"a1b2c3d4\",", ["a1b2c3d4"]),
+            ("password: hunter22", ["hunter22"]), ("Authorization: Bearer abcdef123456.xyz", ["abcdef123456.xyz"]),
+            ("postgres://admin:s3cret@localhost/app", ["s3cret"]), ("sk_live_abcdefgh12345678", ["sk_live_abcdefgh12345678"]),
+            ("TEST_CARD= 4242 •4242 •4242 4242", ["4242 •4242 •4242 4242"]), ("SALES_PHONE=+1 •212-555-0187", ["+1 •212-555-0187"]),
+            ("mail john.doe@example.com now", ["john.doe@example.com"]),
+            ("REDIS_PASSWORD=null", []), ("YOUTUBE_API_KEY=", []), ("TOKEN_REFRESH_INTERVAL=60000", []), ("max_tokens=4096", []),
+            ("let token = readToken()", []), ("secret: process.env.SECRET", []), ("password: string", []), ("compass: north-east", []),
+            ("if token == expected", []), ("PORT=8088", []),
+        ]
+        for (text, found) in expected { try check("private text in \(text)", secrets(text) == found) }
+        try check("custom phrases ignore case and accents", secrets("Gửi cho JOSÉ Pérez", ["josé perez"]) == ["JOSÉ Pérez"])
+
         cropDoc.timeline.isZoomTrackHidden = true
         let hiddenZoom = solver(cropDoc, stationary).evaluate(atTimelineMs: 1000).camera
         try check("hidden zoom track disables screen and lens", hiddenZoom.scale == 1 && hiddenZoom.loupePresence01 == 0)

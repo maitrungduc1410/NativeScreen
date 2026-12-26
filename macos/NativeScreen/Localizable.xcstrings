@@ -106126,6 +106126,94 @@
         }
       }
     },
+    "The recording could not be checked for sensitive data. Try again, or turn off Hide sensitive data and Hide faces." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر فحص التسجيل بحثًا عن البيانات الحساسة. أعد المحاولة، أو أوقف إخفاء البيانات الحساسة وإخفاء الوجوه."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Záznam se nepodařilo zkontrolovat na citlivé údaje. Zkuste to znovu, nebo vypněte skrývání citlivých údajů a obličejů."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Aufnahme konnte nicht auf vertrauliche Daten geprüft werden. Versuche es erneut oder schalte das Ausblenden vertraulicher Daten und Gesichter aus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo comprobar si la grabación contiene datos sensibles. Inténtalo de nuevo o desactiva la ocultación de datos sensibles y rostros."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de vérifier si l’enregistrement contient des données sensibles. Réessayez ou désactivez le masquage des données sensibles et des visages."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile controllare se la registrazione contiene dati sensibili. Riprova o disattiva l’opzione per nascondere dati sensibili e volti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "収録内の機密データを確認できませんでした。もう一度試すか、機密データと顔を隠す設定をオフにしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화에 민감한 정보가 있는지 확인할 수 없습니다. 다시 시도하거나 민감한 정보 및 얼굴 가리기를 끄세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível verificar se a gravação contém dados sensíveis. Tente novamente ou desative a ocultação de dados sensíveis e rostos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось проверить запись на личные данные. Повторите попытку или отключите скрытие личных данных и лиц."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kayıt hassas veriler için denetlenemedi. Yeniden deneyin ya da hassas verileri ve yüzleri gizlemeyi kapatın."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không kiểm tra được dữ liệu nhạy cảm trong bản ghi. Hãy thử lại, hoặc tắt phần ẩn dữ liệu nhạy cảm và khuôn mặt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查录制中是否有敏感数据。请重试，或关闭隐藏敏感数据和隐藏人脸。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法檢查錄製中是否有敏感資料。請重試，或關閉隱藏敏感資料和隱藏臉孔。"
+          }
+        }
+      }
+    },
     "The recording's audio could not be read." : {
       "localizations" : {
         "ar" : {

@@ -300,7 +300,7 @@ Users need studio-grade webcam layouts (`Camera overlay`, `Split screen`, `Camer
    - **Flicker-Free Split Mode Cursor**: Remove the 60Hz `TimelineView` vertical wiggle (`baseWiggleY`) and per-pixel `@State private var lastHoverLocalX` mutation (which previously forced `NSHostingView` to invalidate cursor rects on every frame and reset the cursor to `NSCursor.arrow`), set `enclosingScrollView.documentCursor = isSplitMode ? .crosshair : nil` in `HorizontalScrollViewIntrospector`, and register native AppKit cursor rects in `RightClickCatcherNSView.resetCursorRects()`.
    - **Bottom-Center Toast Banner, `⌘S` Save & `"Native Screen"` Menu Bar Title (`PRODUCT_NAME = "Native Screen"`)**: Present a dark purple pill toast (`Copied to clipboard`, `Project saved`, `Zoom range copied`, `The part you want to cut is too short`, etc.) at the bottom center of the Editor window (`activeToastMessage`), support `⌘S` to save immediately with `"Project saved"`, store projects in `~/Native Screen Projects`, and set `PRODUCT_NAME = "Native Screen"` + `INFOPLIST_KEY_CFBundleName = "Native Screen"` so the macOS menu bar title next to `` displays `"Native Screen"`.
 7. **On-Device Sensitive Data OCR (`VNRecognizeTextRequest`), Face Blur (`VNDetectFaceRectanglesRequest`), Presets Store, Camera Layouts Track, Voiceovers Track & Multi-Track Audio Mixdown**:
-   - **On-Device Sensitive Data OCR & Face Blur**: Scan sampled video frames with `VNRecognizeTextRequest` (matching emails, phone numbers, credit card numbers, API keys/tokens, and user-entered `sensitiveDataCustomPhrases`) and `VNDetectFaceRectanglesRequest` (`Hide faces`), merging spatially and temporally adjacent bounding boxes into tracked `MaskItem`s (`isAutoSensitiveMask` / `isAutoFaceMask`) on the timeline.
+   - **On-Device Sensitive Data OCR & Face Blur**: Scan sampled video frames with `VNRecognizeTextRequest` (matching emails, phone numbers, credit card numbers, API keys/tokens, and user-entered `sensitiveDataCustomPhrases`) and `VNDetectFaceRectanglesRequest` (`Hide faces`), and cover what was found while drawing, without anything on the timeline: ADR-127.
    - **Presets Store (`ProjectPresetsStore`)**: Persist reusable project presets as JSON files in `~/Library/Application Support/NativeScreen/Presets/`, exposing `✨ Presets ⌄` in the top header bar with `"Matches project"` and `"Default"` badges, inline rename, `"Update to match currently edited project"`, and `"Use as default for new projects"` (applied automatically in `RecordingCoordinator` when creating new recordings).
    - **Camera Layouts Track & Dedicated Layout Segment Editor (`CameraLayoutSegment`)**: Support per-segment layout overrides (`Camera overlay`, `Split screen`, `Camera cutout`, `Fullscreen camera`, `Only screen`) with per-segment `overlayPosition01` and `cutoutPositionX01`, evaluated in both `PreviewCameraAndCaptionsOverlayView` and `MetalFrameCompositor`.
    - **Voiceovers Track, Translucent White Waveforms, On-Demand Background Music Synthesis & Multi-Track Audio Mixdown (`HardwareVideoExporter.buildMultiTrackAudioReaderAndOutput`)**: Record live microphone voiceovers (`AVAudioRecorder`) or import audio files onto the `Voiceovers` track with `Independent` / `Synchronized` attach modes, `Hide & Mute original recording`, and translucent white Catmull-Rom waveforms (`voiceoverWaveformSamplesByID`) matching the Clip microphone waveform. Synthesize built-in 16-second stereo 44.1kHz PCM `.wav` backing tracks strictly **on demand** in a background task (`Task.detached`) only when the user clicks a track (`selectBuiltInBackgroundTrack`), displaying a smooth fade-in loading spinner (`loadingBackgroundAudioTrackName`) right inside the selected track pill button with `0.0 ms` main-thread blocking and zero startup overhead when background music is unused.
@@ -2333,3 +2333,57 @@ switch to the other editor until the export ended.
   0.4 shows as 100% and is only rewritten when the slider moves. The alternative, dropping the 2.5 and storing the real
   volume, would have needed a migration and a project version check on both platforms.
 - **Checked:** a project with `volume` 0.8 opened at 100% and kept 0.8; Reset stored 0.08; a drag to about 74% stored 0.297.
+
+## 127. ADR-127: Hide Sensitive Data and Hide Faces Cover the Picture, Not the Timeline
+
+- **Problem.** The scan put masks on the timeline. First one mask jumped between five lines of a code editor (boxes within
+  5% of the frame height were joined, lines are 2.4% apart). With one mask per line, a 21 s recording of a scrolling
+  settings file had 118 masks on 19 tracks: slow, and nobody could tell which one to edit or delete.
+- **The switch is the whole interface.** What the scan finds is not part of the project document. The compositor covers it
+  while the switch is on. Turning it off shows the original at once, turning it on again needs no new scan. To cover
+  something the scan missed, add a custom phrase or an ordinary mask.
+- **Storage.** `assets/private-regions.json` (spec/02): per line of text or face, when it is visible and where it is. The
+  text itself is not stored. Read again when the phrases, the video size or the version differ. Safe to delete.
+- **Old projects.** Items with `isAutoSensitiveMask` or `isAutoFaceMask` are dropped on open, also when the user moved
+  them. The flags are still decoded. The user's own masks stay.
+- **Reading** (`AutoMaskScanner`). The video is decoded once, in order. While the picture changes, one frame per 500 ms is
+  read; a still picture costs nothing. Accurate level, in four overlapping parts: in a whole 3440x2160 frame Vision found
+  nothing in 12 pt text. Pieces on one line are joined, a box is cut to the value of `NAME=value`, and lines of about the
+  same size get the same height, because some are measured lower than their letters.
+- **Following.** For each frame, `Trace` keeps how much the brightness changes along every pixel row, in 48 parts of the
+  width. A line has the same numbers wherever it is scrolled to, so its box is moved by the shift that matches best: near
+  the last shift first, then up to a third of the picture. This runs forward from one read and backward from the next.
+  When neither explains a frame, or the page moved more than 30% of the height, a frame in between is read too. A line one
+  of the two reads missed but that can be seen there is filled in.
+- **Regions** (`regions(from:)`, pure). Same text first (up to 20% of the characters may differ), then the same place. A
+  region ends at the first frame without its line, but goes on if the line is back within 300 ms.
+- **Faces are circles that glide** (`FaceMaskScanner`). Followed like text, the cover stood still, jumped to the next
+  measure and changed its size each time. Now a changing picture is read every 80 ms, in full and in six overlapping parts
+  (small faces are lost when a whole screen is scaled down). The path of a face is collected first, then smoothed with
+  the measures before and after each moment, so it does not lag: the position over about 0.3 s, the size over about 1.5 s.
+  The circle is 1.6 times the face. Something that only shakes gets one still circle. Between points the circle moves evenly
+  and is not rounded to whole pixels.
+- **Cuts.** `Trace.cuts` tells which of 16 x 12 parts of the frame were replaced from one frame to the next (mean brightness
+  change over 16 of 255). That ends every path there, and the next one starts at the same frame. Without it the cover of one
+  shot would slide into the next, or come late. A face not seen for up to 1 s in the same shot stays covered. Seen once and
+  not in the next three reads, it was not a face.
+- **Drawing.** Before the user's masks, on the whole screen picture, so crop, zoom, loupe, preview, frame export and video
+  export all get it. The picture is blurred once and shown through one stencil with all boxes, so dozens cost about as much
+  as one. For text the blur is strong enough for the tallest box. Faces
+  get a softer one (0.16 of the circle), which keeps a hint of skin color. A box of text also covers its place one frame (17 ms) earlier and later, since a
+  decoder may hand out the neighboring frame.
+- **While scanning** the inspector shows the share done, and what was found so far is covered already. After a phrase
+  change the old result is used until the new one is there. A scan goes on when its switch is turned off. Exports and
+  frame exports wait for it, and fail with a message when the recording could not be read.
+- **What counts as private:** emails, phone and card numbers, keys by prefix (`sk-`, `ghp_`, `whsec_`, ...), the value after
+  a name ending in password, secret, token, key and the like, `Bearer` tokens, the password in a URL, custom phrases.
+  Empty, `null`, `true`, type names, calls and variables are skipped.
+- **Checked.** Two synthetic 3440x2160 recordings (16 and 12 pt, smooth scroll, page jump, another file): no letter of the
+  secrets open in any frame, and nothing left over the other file except for one or two frames at each change. The 21 s
+  recording: 0 of 118 frames read from the exported video had a readable secret. A 21 s
+  recording of a music video with three shots: in 472 detections spread over a third of its frames every face was under its
+  circle, and in 83 frames of the export a face detector found none (202 faces with the switch off). The largest change of
+  speed between two frames is 3 px on a 3456 px wide screen. That scan takes 9 s, playback 65% CPU instead of 56%. With text covered, playback used 63% CPU instead of 57% (debug build); the export took about as long.
+- **Limits.** The scan takes 6 to 30 s for 21 s of constant scrolling, longest on first use while macOS prepares the
+  recognition model. Text that moves sideways is only followed between its two ends. Names without a known word
+  (`KEYCLOAK_ADMIN=...`) need a custom phrase. Something shown for less than about half a second can be missed.

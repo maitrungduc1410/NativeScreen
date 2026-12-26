@@ -201,8 +201,8 @@
 *Goal: Smart automation using native Apple Silicon Neural Engine (ANE).*
 
 - [x] **AI Auto-Detect Sensitive Data (OCR) & Hide Faces:**
-  - [x] Scan video frames using macOS native `Vision` (`VNRecognizeTextRequest` and `VNDetectFaceRectanglesRequest`) to automatically detect emails, phone numbers, card numbers, API keys/tokens, custom user phrases (`Custom phrases`), and faces on screen.
-  - [x] One-click generation of tracked Blur Masks on the timeline (`Hide sensitive data` & `Hide faces` in Background Inspector).
+  - [x] Scan video frames using macOS native `Vision` (`VNRecognizeTextRequest` and `VNDetectFaceRectanglesRequest`) to automatically detect emails, phone numbers, card numbers, API keys/tokens, passwords and secrets by name (`DB_PASSWORD=...`), custom user phrases (`Custom phrases`), and faces on screen.
+  - [x] `Hide sensitive data` & `Hide faces` in Background Inspector cover what was found directly in the preview and the export, with nothing on the timeline; off shows the original at once (`spec/06` ADR-127).
 - [x] **Timeline snapping:** dragged and trimmed items stick to edges on every track, the playhead and clip boundaries, with a purple guide line; toggle next to the split button and in `View`, on by default (`spec/06` ADR-43).
 - [x] **Track label menu:** right-click a track's label to hide or show it, or delete it with everything on it (one undo step, with a toast). Every track except Clip and Zoom can be deleted (`spec/06` ADR-50).
 - [x] **Per-slice audio volume:** `Microphone volume` and `System audio volume` sliders in the clip context menu, each applied only to that slice (`spec/06` ADR-47).
