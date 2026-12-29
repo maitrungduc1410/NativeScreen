@@ -233,7 +233,7 @@ public sealed partial class EditorWindow
         Add("Zoom", "Restore default zoom ranges", "", session.RegenerateAutoZooms);
         if (timeline.Zooms.Count > 0)
         {
-            Add("Zoom", "Remove all zoom ranges", "", () => session.Mutate(edit => edit.Timeline.Zooms.Clear()), null, true);
+            Add("Zoom", "Remove all zoom ranges", "", session.DeleteAllZooms, null, true);
         }
 
         Add("Masks", "Add sensitive data mask", "", () => session.AddMaskAtPlayhead(MaskType.Blur));
@@ -293,6 +293,10 @@ public sealed partial class EditorWindow
         Add("Shortcuts", showing ? "Hide keyboard shortcuts" : "Show keyboard shortcuts", "", () => session.Mutate(edit => edit.Captions.ShowKeystrokes = !showing));
         var singleKeys = document.Captions.ShowSingleKeyShortcuts;
         Add("Shortcuts", singleKeys ? "Disable single key shortcuts" : "Enable single key shortcuts", "", () => session.Mutate(edit => edit.Captions.ShowSingleKeyShortcuts = !singleKeys));
+        if (session.Shortcuts().Count > 0)
+        {
+            Add("Shortcuts", "Remove all shortcuts", "\uE74D", session.DeleteAllShortcuts, null, true);
+        }
 
         Add("Camera Layout", "Add camera layout at playhead", "", () => session.AddCameraLayoutAtPlayhead(CameraTimelineLayoutType.CameraOverlay));
 

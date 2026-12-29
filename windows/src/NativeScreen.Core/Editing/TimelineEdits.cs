@@ -231,6 +231,27 @@ public static class TimelineEdits
         }
     }
 
+    /// <summary>Recorded shortcuts are remembered as deleted, since telemetry never changes; added ones and all tracks go.</summary>
+    public static void DeleteAllShortcuts(ProjectDocument document, IReadOnlyList<ShortcutCluster> clusters)
+    {
+        var captions = document.Captions;
+        foreach (var start in clusters.Where(item => !captions.CustomShortcuts.Exists(custom => custom.Id == item.Id)).Select(item => item.FirstKeyDownMsInt))
+        {
+            if (!captions.DeletedShortcutStartMs.Contains(start))
+            {
+                captions.DeletedShortcutStartMs.Add(start);
+            }
+
+            captions.HiddenShortcutStartMs.RemoveAll(hidden => hidden == start);
+            captions.ShortcutTimingOverrides.Remove(start);
+            captions.ShortcutKeyOverrides.Remove(start);
+        }
+
+        captions.CustomShortcuts.Clear();
+        captions.ShortcutStyleOverrides.Clear();
+        captions.ShortcutTracks.Clear();
+    }
+
     /// <summary>A recorded shortcut is remembered as deleted, since telemetry never changes. An empty track goes with its last shortcut.</summary>
     public static void DeleteShortcut(ProjectDocument document, ShortcutCluster cluster, IReadOnlyList<ShortcutCluster> clusters)
     {

@@ -1417,7 +1417,7 @@ internal sealed class McpToolbox
 
         // Before the file it replaces is deleted.
         var source = editor.McpExportSource();
-        if (!await CodecPasses.CanEncodeAsync(settings, session.Document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight)))
+        if (!await CodecPasses.CanEncodeAsync(settings, source.OutputSize(settings)))
         {
             throw new McpToolException("This PC cannot encode HEVC at this size. Set mp4Codec to h264.");
         }

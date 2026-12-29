@@ -2517,6 +2517,9 @@ Follow-up in issue #4: a 1920x1080 recording with the taskbar cropped away (1920
 | own size | 1920x1040 | 0.994 |
 
 - A classic zoom resamples while it moves. The picture is at full sharpness again within 2 s after the end of the zoom.
+- **Windows:** `Rect01.SnappedToPixels`, and `ExportSettings.OutputSize(document, ...)` for the file, the size label and the HEVC try-out.
+  `EditorSession` snaps once both source dimensions are set, never with its 1920x1080 default. `DrawScreen` already copies 1:1 at
+  scale 1. Real exports of a text video, Studio: H.264 SSIM 0.9991, HEVC 0.9993, both 1920x1040.
 
 ## 133. ADR-133: Keys to Finish and Pause a Recording (macOS)
 
@@ -2526,7 +2529,8 @@ Issue #7 asks for them. Windows has them since ADR-130.
   Command+Shift+F stays free for the search of other apps. The letters follow the current keyboard layout.
 - **Hot keys** (`RegisterEventHotKey` in `RecordingShortcuts`), not a key monitor: they need no permission and work in the sandbox.
 - **Held only while `isRecording`,** because no other app gets them meanwhile. When another app has one, its tooltip does not name it.
-- **Ignored while the discard question is open:** finishing there would save what the user is about to discard.
+- **Ignored while the discard question is open:** finishing there would save what the user is about to discard. Windows does the same
+  (`RecordingHudWindow.UnlessAskingToDelete`).
 - **No keycap:** `TelemetryRecorder` leaves them out of `keys.jsonl`.
 - The tooltip of the recording bar does not get into the video: it takes over `sharingType = .none` from the bar, and a window like
   that stays out even when it opens after the start (measured on macOS 27).

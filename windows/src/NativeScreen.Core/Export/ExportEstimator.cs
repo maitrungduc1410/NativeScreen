@@ -41,6 +41,27 @@ public sealed class ExportSettings
         return (width, height);
     }
 
+    /// <summary>
+    /// The size of this project's export. A crop or a window slightly smaller than the chosen resolution keeps its own
+    /// pixels: 1920x1040 at 1080p would be enlarged by 4 %, which blurs all text (spec/06 ADR-132).
+    /// </summary>
+    public (int Width, int Height) OutputSize(ProjectDocument document, double sourceWidth, double sourceHeight, bool cameraOnly = false)
+    {
+        var canvas = document.Canvas;
+        var chosen = OutputSize(canvas.EffectiveAspectRatio(sourceWidth, sourceHeight));
+        // A camera-only picture never gets a device frame (spec/06 ADR-77).
+        if (canvas.AspectRatioMode != AspectRatioMode.Auto || canvas.PaddingRatio >= 0.0005 || document.FrameStyle.DeviceMockup.Enabled && !cameraOnly)
+        {
+            return chosen;
+        }
+
+        var width = (int)Math.Round(sourceWidth * canvas.CropRect01.Width, MidpointRounding.AwayFromZero);
+        var height = (int)Math.Round(sourceHeight * canvas.CropRect01.Height, MidpointRounding.AwayFromZero);
+        return width >= 2 && width % 2 == 0 && height % 2 == 0 && height < chosen.Height && height >= chosen.Height * 0.9
+            ? (width, height)
+            : chosen;
+    }
+
     public List<int> EnabledHeights()
     {
         var all = Heights(Format);

@@ -108,9 +108,9 @@
   - [x] Cut a voiceover segment in split mode, with `C`, or from its right-click menu; both halves share one file (`spec/06` ADR-59).
 - [x] **Canvas Crop Tool:** Interactive crop modal & overlay to trim unwanted margins of the recorded screen/window.
   - [x] **macOS:** a crop slightly lower than the chosen resolution exports at its own size, with its pixels unchanged (`spec/06` ADR-132).
-  - [ ] **Windows:** the same.
+  - [x] **Windows:** the same.
 - [x] **Remove all zoom ranges / Remove all shortcuts (macOS):** in the segment's context menu and the command menu, one undo step.
-  - [ ] **Windows:** the same. The zoom command is in the command menu already.
+  - [x] **Windows:** the same.
 - [x] **Reel Mode Safe-Zone Overlay:** Interactive TikTok, Instagram Reels & YouTube Shorts safe-zone preview overlay.
 - [x] **Extract Current Frame:** Dedicated `Export still frames` modal (`PNG` / `JPEG` squircle toggles, resolution up to `4K`, live preview) and instant `Copy current frame to clipboard`.
 - [x] **Command Menu (`⌘K`):** Global searchable command palette (`CommandMenuOverlayView`) with keyboard navigation across all editor actions.

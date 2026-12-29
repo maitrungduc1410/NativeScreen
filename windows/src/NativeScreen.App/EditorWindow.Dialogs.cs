@@ -178,8 +178,7 @@ public sealed partial class EditorWindow
                 return ExportPill(height == 2160 ? "4K" : $"{height}p", exportSettings.ResolutionHeight == height, enabled.Contains(height) ? ExportChange(() => exportSettings.ResolutionHeight = chosen) : null);
             })
             .ToArray()));
-        var aspect = session.Document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight);
-        var (width, height) = exportSettings.OutputSize(aspect);
+        var (width, height) = ExportSize();
         section.Children.Add(Ui.Text($"{width}px × {height}px", 12.5, "Ink45"));
         if (exportSettings.Format == ExportFormat.Gif && exportSettings.ResolutionHeight >= 1080)
         {
@@ -257,14 +256,15 @@ public sealed partial class EditorWindow
     private Button CodecPill(string title, Mp4CodecOption codec, bool enabled = true) =>
         ExportPill(title, exportSettings.Mp4Codec == codec, enabled ? ExportChange(() => exportSettings.Mp4Codec = codec) : null);
 
+    private (int Width, int Height) ExportSize() => exportSettings.OutputSize(session.Document, source.SourceWidth, source.SourceHeight, session.IsCameraOnly);
+
     /// <summary>
     /// Whether HEVC works at the chosen size, or null while it is being tried; the settings are drawn again with the answer.
     /// A saved HEVC choice stays selected and is refused at the start: the codec is never changed silently.
     /// </summary>
     private bool? KnownHevcSupport()
     {
-        var aspect = session.Document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight);
-        var (width, height) = exportSettings.OutputSize(aspect);
+        var (width, height) = ExportSize();
         if (HevcEncoder.Known(width, height, exportSettings.Fps) is { } known)
         {
             return known;
@@ -367,8 +367,7 @@ public sealed partial class EditorWindow
             return;
         }
 
-        var aspect = session.Document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight);
-        if (!await CodecPasses.CanEncodeAsync(exportSettings, aspect))
+        if (!await CodecPasses.CanEncodeAsync(exportSettings, ExportSize()))
         {
             CrashLog.Note("export refused: no HEVC encoder for this size");
             ShowToast(NoHevcMessage);

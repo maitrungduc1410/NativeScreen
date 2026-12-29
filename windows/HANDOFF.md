@@ -39,6 +39,11 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **Built on macOS:** both schemes, `--verify-motion` 135 checks passed. Pause, resume and finish pressed in a real recording with
   TextEdit in front.
 
+### Verifier (Windows)
+- **Result:** changed as on macOS: both keys do nothing while "Delete this recording?" is open. Before, Ctrl+Shift+F saved the
+  recording behind the question. The line in Settings, Shortcuts is there too.
+- **Not checked by hand:** pressing the keys under the question, and the look of the new Settings line.
+
 ## 2026-12-29, Cropped recordings export at their own size (ADR-132), remove all zooms and shortcuts
 
 ### Writer
@@ -71,6 +76,15 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
   padding 0, export at 1080p as H.264 and HEVC. Expect 1920x1040 in the panel and in the file, and text as sharp as in the
   recording. With padding, a preset aspect, 720p or 4K the size is the same as before.
 - **Risks / unsure:** `EditorSession` can be created before the source size is known. Without it, do not snap.
+
+### Verifier (Windows)
+- **Result:** PASS. Core 490, Rendering 84 and Media 53 tests pass, with `checkCroppedExportSize` ported
+  (`CroppedExportSizeTests`, and `ACroppedExportAtItsOwnSizeKeepsEveryPixel` for three crop positions). The compositor needed no change.
+- **Real exports** of a 1080p text video with the bottom 40 px cropped, aspect Auto, padding 0, at 1080p: H.264, HEVC, GIF and a
+  still frame are 1920x1040. SSIM 0.9991 (H.264) and 0.9993 (HEVC). 720p gives 1328x720, padding 5 % gives 1910x1080.
+- **Running app:** the export panel shows 1920px × 1040px at 1080p and 3988px × 2160px at 4K. `Remove all shortcuts` is in the command menu.
+- **Not checked by hand:** clicking the two `Remove all` rows. Their session methods are tested, with undo and reload.
+
 ## 2026-12-29, Issues #7 and #8: tooltips in recordings, recording keys, exports shown in their folder (ADR-130, ADR-131)
 
 ### Verifier (Windows)

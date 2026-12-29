@@ -86,6 +86,49 @@ public sealed class CompositorCacheTests
         Assert.Equal(first, again);
     }
 
+    /// <summary>One-pixel checks: any resampling turns them gray (spec/06 ADR-132).</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8)]
+    [InlineData(40)]
+    public void ACroppedExportAtItsOwnSizeKeepsEveryPixel(int top)
+    {
+        var pixels = new byte[1920 * 1080 * 3 / 2];
+        for (var index = 0; index < 1920 * 1080; index++)
+        {
+            pixels[index] = (byte)((index % 1920 + index / 1920) % 2 == 0 ? 235 : 16);
+        }
+
+        pixels.AsSpan(1920 * 1080).Fill(128);
+        var document = new ProjectDocument();
+        document.Canvas.AspectRatioMode = AspectRatioMode.Auto;
+        document.Canvas.PaddingRatio = 0;
+        document.Canvas.CropRect01 = new Rect01(0, (top - 0.4) / 1080, 1, 1040.8 / 1080).SnappedToPixels(1920, 1080);
+        document.FrameStyle.BorderRadius = 0;
+        document.FrameStyle.Shadow.Enabled = false;
+        document.FrameStyle.Inset.Enabled = false;
+        document.Cursor.Hidden = true;
+        var (width, height) = new ExportSettings { ResolutionHeight = 1080 }.OutputSize(document, 1920, 1080);
+        Assert.Equal((1920, 1040), (width, height));
+
+        using var compositor = new FrameCompositor();
+        var source = new OneFrame { Current = new VideoFrame(pixels, 1920, 1080, 0) };
+        int Gray(int outputWidth, int outputHeight)
+        {
+            var frame = Compose(compositor, document, new PlaybackTrajectorySolver(1000, [], [], document), source, outputWidth, outputHeight);
+            var count = 0;
+            for (var index = 0; index < frame.Length; index += 4)
+            {
+                count += frame[index] is > 8 and < 247 ? 1 : 0;
+            }
+
+            return count;
+        }
+
+        Assert.Equal(0, Gray(width, height));
+        Assert.True(Gray(1994, 1080) > 100_000);
+    }
+
     [Fact]
     public void ANewCameraFrameIsDrawnAndTheSameOneReused()
     {

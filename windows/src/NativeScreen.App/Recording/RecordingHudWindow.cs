@@ -136,7 +136,7 @@ public sealed partial class RecordingHudWindow : Window
 
         RemoveWindowFrame(Handle);
         AppWindow.IsShownInSwitchers = false;
-        shortcuts = new RecordingShortcuts(Handle, () => _ = StopAndOpen(), TogglePause);
+        shortcuts = new RecordingShortcuts(Handle, () => UnlessAskingToDelete(() => _ = StopAndOpen()), () => UnlessAskingToDelete(TogglePause));
         tick.Tick += (_, _) => elapsed.Text = FormatElapsed(Elapsed());
         countdownTimer.Tick += (_, _) => CountdownTick();
         meterTimer.Tick += (_, _) => MeterTick();
@@ -1687,6 +1687,15 @@ public sealed partial class RecordingHudWindow : Window
     }
 
     private bool askingToDelete;
+
+    /// <summary>The recording keys do nothing under the delete question: finishing would save what is about to go (spec/06 ADR-133).</summary>
+    private void UnlessAskingToDelete(Action action)
+    {
+        if (!askingToDelete)
+        {
+            action();
+        }
+    }
 
     private async Task ConfirmDelete()
     {

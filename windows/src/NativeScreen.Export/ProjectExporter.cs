@@ -23,7 +23,11 @@ public sealed record ExportSource(
     bool CameraOnly = false,
     MotionPointSize? PointSize = null,
     Task<IReadOnlyList<double>>? HoverChanges = null,
-    Task<PrivateCover?>? PrivateCover = null);
+    Task<PrivateCover?>? PrivateCover = null)
+{
+    /// <summary>The size of the exported picture (spec/06 ADR-132).</summary>
+    public (int Width, int Height) OutputSize(ExportSettings settings) => settings.OutputSize(Document, SourceWidth, SourceHeight, CameraOnly);
+}
 
 /// <summary>The scan for Hide sensitive data or Hide faces failed, so the file would show what should be hidden.</summary>
 public sealed class PrivateScanException() : IOException("The recording could not be checked for sensitive data. Try again, or turn off Hide sensitive data and Hide faces.");
@@ -44,8 +48,7 @@ public sealed class ProjectExporter(ExportSource source)
     public Task ExportStillAsync(string path, double sourceMs, int resolutionHeight, bool jpeg, double? timelineMs = null) => Task.Run(() =>
     {
         var document = source.Document;
-        var aspect = document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight);
-        var (width, height) = new ExportSettings { ResolutionHeight = resolutionHeight }.OutputSize(aspect);
+        var (width, height) = source.OutputSize(new ExportSettings { ResolutionHeight = resolutionHeight });
         using var compositor = new FrameCompositor();
         using var screen = OpenSequential(source.Tracks.DisplayVideo);
         using var webcam = OpenSequential(source.Tracks.WebcamVideo);
@@ -90,8 +93,7 @@ public sealed class ProjectExporter(ExportSource source)
     {
         var document = source.Document;
         var mapper = new NLETimeMapper(document.Timeline.Slices);
-        var aspect = document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight);
-        var (width, height) = settings.OutputSize(aspect);
+        var (width, height) = source.OutputSize(settings);
         var total = ExportPlan.FrameCount(mapper.TotalTimelineDurationMs, settings.Fps);
         var frameMs = 1000.0 / settings.Fps;
         var trajectory = Solve(document);

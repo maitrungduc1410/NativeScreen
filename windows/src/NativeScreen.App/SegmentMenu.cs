@@ -103,6 +103,7 @@ internal sealed class SegmentMenu
             session.SelectZoom(id);
             session.DeleteSelected();
         });
+        menu.Danger("Remove all zoom ranges", null, session.DeleteAllZooms);
         menu.Show(anchor, at);
     }
 
@@ -199,6 +200,7 @@ internal sealed class SegmentMenu
         menu.Command("Add new shortcut track", null, () => session.Mutate(document => TimelineEdits.AddShortcutTrack(document)));
         menu.Separator();
         menu.Danger("Remove shortcut", null, () => session.DeleteShortcut(cluster));
+        menu.Danger("Remove all shortcuts", null, session.DeleteAllShortcuts);
         menu.Show(anchor, at);
     }
 

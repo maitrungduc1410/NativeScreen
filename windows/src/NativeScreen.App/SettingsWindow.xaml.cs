@@ -293,6 +293,8 @@ public sealed partial class SettingsWindow : Window
             row.Children.Add(shortcut);
             Body.Children.Add(row);
         }
+
+        Body.Children.Add(Ui.Text("Finish and pause also work in other apps during a recording.", 12.5, "Ink60"));
     }
 
     private void Heading(string text) => Body.Children.Add(Ui.Text(text, 13, "Ink95", true));

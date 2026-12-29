@@ -589,6 +589,26 @@ public sealed partial class EditorSession
         }
     }
 
+    public void DeleteAllZooms()
+    {
+        Mutate(document => document.Timeline.Zooms.Clear());
+        if (SelectedZoomId is not null)
+        {
+            SelectZoom(null);
+        }
+    }
+
+    /// <summary>Deletes every shortcut on the timeline, recorded and added, with its tracks, in one undo step.</summary>
+    public void DeleteAllShortcuts()
+    {
+        var clusters = Shortcuts();
+        Mutate(document => TimelineEdits.DeleteAllShortcuts(document, clusters));
+        if (SelectedShortcutId is not null)
+        {
+            SelectShortcut(null);
+        }
+    }
+
     public void SetVoiceoverVolume(string id, double volume) =>
         Mutate(document => document.Timeline.Voiceovers.First(item => item.Id == id).Volume = Math.Clamp(volume, 0, 1), "voiceover-volume:" + id, structural: false);
 

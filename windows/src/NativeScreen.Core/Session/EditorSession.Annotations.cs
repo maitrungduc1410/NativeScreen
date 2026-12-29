@@ -13,11 +13,29 @@ public sealed partial class EditorSession
 {
     private AnnotationItem? copiedAnnotation;
     private bool annotationsTouched;
+    private readonly double? sourceWidth;
+    private readonly double? sourceHeight;
 
-    /// <summary>Size of the recorded picture, for placing new items in what is visible.</summary>
-    public double SourceWidth { get; init; } = 1920;
+    /// <summary>Size of the recorded picture, for placing new items in what is visible and for crops on whole pixels.</summary>
+    public double SourceWidth
+    {
+        get => sourceWidth ?? 1920;
+        init
+        {
+            sourceWidth = value;
+            SnapCrop(Document);
+        }
+    }
 
-    public double SourceHeight { get; init; } = 1080;
+    public double SourceHeight
+    {
+        get => sourceHeight ?? 1080;
+        init
+        {
+            sourceHeight = value;
+            SnapCrop(Document);
+        }
+    }
 
     public string? SelectedAnnotationId { get; private set; }
 

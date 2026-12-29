@@ -411,15 +411,18 @@ public sealed partial class EditorSession
         var now = Environment.TickCount64;
         var coalesced = interactiveKey is not null && interactiveKey == coalesceKey && now - coalesceAt < CoalesceWindowMs;
         var hadCaptionTracks = History.Current.Captions.CaptionTracks.Count > 0;
+        var crop = CropValues(History.Current);
         if (coalesced || interactiveEditCommitted)
         {
             change(History.Current);
+            SnapChangedCrop(History.Current, crop);
         }
         else
         {
             interactiveEditCommitted = interactiveEditActive;
             var next = ProjectJson.Clone(History.Current);
             change(next);
+            SnapChangedCrop(next, crop);
             History.Commit(next);
         }
 
@@ -845,6 +848,29 @@ public sealed partial class EditorSession
         }
 
         DocumentChanged?.Invoke(true);
+    }
+
+    private static (double, double, double, double) CropValues(ProjectDocument document)
+    {
+        var crop = document.Canvas.CropRect01;
+        return (crop.X, crop.Y, crop.Width, crop.Height);
+    }
+
+    private void SnapChangedCrop(ProjectDocument document, (double, double, double, double) before)
+    {
+        if (CropValues(document) != before)
+        {
+            SnapCrop(document);
+        }
+    }
+
+    // Also runs when a project opens: crops saved before ADR-132 can end between two pixels. Never without the real source size.
+    private void SnapCrop(ProjectDocument document)
+    {
+        if (sourceWidth is { } width && sourceHeight is { } height)
+        {
+            document.Canvas.CropRect01 = document.Canvas.CropRect01.SnappedToPixels(width, height);
+        }
     }
 
     private void NormalizeMaskTracks()
