@@ -77,6 +77,9 @@ enum MotionRegressionChecks {
         try check("a cover does not lag behind", zip(path, frames).allSatisfy { abs($0 - (0.2 + $1 / 80 * 0.008)) < 0.0025 })
         let circle = walk[0].circle(at: 2000)!
         try check("a face is covered by a circle around it", abs(circle.width * 1.6 - circle.height) < 1e-4 && circle.height > 0.14)
+        // A camera-only recording without Mirror is drawn flipped, and its covers with it.
+        let turned = PrivateRegions.flipped([circle])[0]
+        try check("a flipped picture flips its covers", abs(turned.midX - (1 - circle.midX)) < 1e-9 && turned.minY == circle.minY && turned.width == circle.width && turned.height == circle.height)
         let photo = Faces.regions(from: (0...20).map { Faces.Sample(ms: Double($0) * 80, faces: [face(0.5 + shake($0) / 3, 0.5)]) }, cuts: [], aspect: 1.6, durationMs: 5000)
         try check("a photo gets a still cover", photo.count == 1 && photo[0].points.count == 1 && photo[0].endMs == 5000)
         // The film cuts at 850 ms: another face, near the first one.

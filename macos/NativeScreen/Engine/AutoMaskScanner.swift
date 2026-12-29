@@ -80,6 +80,11 @@ nonisolated struct PrivateRegions: Codable, Equatable, Sendable {
         regions?.compactMap { $0.circle(at: ms) } ?? []
     }
 
+    /// For a picture that is drawn left to right the other way around.
+    static func flipped(_ boxes: [CGRect]) -> [CGRect] {
+        boxes.map { CGRect(x: 1 - $0.maxX, y: $0.minY, width: $0.width, height: $0.height) }
+    }
+
     var isValid: Bool {
         version == Self.currentVersion
             && ((text ?? []) + (faces ?? [])).allSatisfy { !$0.points.isEmpty && $0.points.allSatisfy { $0.count == 5 } }

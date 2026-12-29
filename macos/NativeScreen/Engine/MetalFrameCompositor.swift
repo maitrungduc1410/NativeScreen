@@ -156,7 +156,11 @@ public final class MetalFrameCompositor {
 
         // --- PASS 2: Cached Source Screen Frame + Atomic Multi-Track Blur & Spotlight Masks ---
         let activeMasks = session.activeMasks(atSourceMs: sourceTimeMs)
-        let privateBoxes = session.privateBoxes(atSourceMs: sourceTimeMs)
+        var privateBoxes = session.privateBoxes(atSourceMs: sourceTimeMs)
+        if session.isCameraOnlyRecording, sourceVideoFrame != nil, !doc.camera.mirror {
+            // `cameraOnlyPicture` flips the frame. The boxes were found in the recording, so they are flipped with it.
+            privateBoxes = (PrivateRegions.flipped(privateBoxes.text), PrivateRegions.flipped(privateBoxes.faces))
+        }
         let crop01 = doc.canvas.cropRect01
         cursorState.position01 = MotionGeometry.cropped(cursorState.position01, by: crop01)
         cursorState.clickWaves = cursorState.clickWaves.map {

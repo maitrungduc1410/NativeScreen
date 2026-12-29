@@ -77,6 +77,8 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 - **Not checked by hand:** the progress bar in the inspector and playback with the covers on.
 - **For the writer (macOS bug):** in a camera-only recording without Mirror the picture is flipped before `coverPrivateRegions`,
   but the boxes are not, so the covers are on the wrong side. Found by reading the code. Windows flips them.
+  **Fixed on macOS (2026-12-29):** reproduced, the face was open. The compositor now flips the boxes too
+  (`PrivateRegions.flipped`). Nothing to port.
 - **Next:** this can be released together with macOS.
 
 ## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out, HEVC export fails (Windows done)
