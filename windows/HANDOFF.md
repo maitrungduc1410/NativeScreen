@@ -74,7 +74,7 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 ### Verifier (Windows)
 - **Result:** PASS in tests and in the app through MCP: export waits for the scan, no new track, off and on again without a scan,
   reopening reads the file, new phrases start over, closing stops the scan. Numbers and differences in `spec/06` "ADR-127 on Windows".
-- **Not checked by hand:** the progress bar in the inspector and playback with the covers on.
+- **Checked in the app (2026-12-29, debug build, mouse only):** both progress bars appear and go away, covers stay on during playback, switching off and on is immediate.
 - **For the writer (macOS bug):** in a camera-only recording without Mirror the picture is flipped before `coverPrivateRegions`,
   but the boxes are not, so the covers are on the wrong side. Found by reading the code. Windows flips them.
   **Fixed on macOS (2026-12-29):** reproduced, the face was open. The compositor now flips the boxes too
@@ -125,7 +125,7 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 - **Bigger than reported:** on a Radeon Pro 5500M every HEVC export with the old settings was a corrupt picture, without an error.
 - **Measured:** 21 s at 2160p30, Studio: HEVC 8.5 MB, H.264 16.9 MB, SSIM between them 0.999. HEVC with an average bitrate at 1080p 0.990.
 - **CPU or GPU option:** not needed by these numbers; the software encoder was not better.
-- **Not checked:** the reporter's GT 730. Ask them to try the next version. The disabled HEVC buttons were not looked at, the refusal through MCP was.
+- **Not checked:** the reporter's GT 730. Ask them to try the next version. The disabled HEVC and Both buttons with their reason were checked in the app with `NS_NO_HEVC=1`.
 - **Next (both platforms):** decide whether enlarging a 1080p recording to 2160p should use a sharper filter.
 
 ## 2026-12-23, ADR-126: The background audio slider shows the real volume (macOS done, Windows done)
@@ -150,9 +150,9 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 
 ### Verifier (Windows)
 - **Result:** PASS by model, MCP and rendering tests, for all six points.
-- **Not checked by hand:** the new inspector rows, the Highlighter switch and the Highlight entries in the menus.
+- **Checked in the app (2026-12-29, debug build, mouse only):** Highlight from the Add annotation menu, the Highlighter switch, Toward, Separate lengths and the sweep in playback. Not checked: dragging it, the command menu entry.
 
-## 2026-12-18, ADR-124: Editor stalls, pasted tracks in view, crop handles, recording folder names, Hide Desktop Icons (macOS done, Windows done, not checked by hand)
+## 2026-12-18, ADR-124: Editor stalls, pasted tracks in view, crop handles, recording folder names, Hide Desktop Icons (macOS done, Windows done)
 
 ### Writer (macOS)
 - **Scope:** `CursorPathPlanner.plan` caches its last 4 plans by input, so cursor edits that do not change the path (Hide cursor, Hide when idle, rotation, tilt) and undo/redo no longer re-plan. Sensitive data and face scans run Vision off the main thread. The timeline scrolls a pasted segment's new track into view. Background audio genre follows the selected track after undo/redo. Delete Mask Region is 36 pt like the other buttons. Crop window: only the header moves the window, handles have a 24 pt grab area. A recording named after its app moves its folder to that name. Hide Desktop Icons now excludes the Finder's desktop icon windows from the capture.
@@ -162,9 +162,9 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 
 ### Verifier (Windows)
 - **Result:** fixed: (1) the folder is renamed, (3) the plan is kept while the path is the same, (4) the timeline scrolls to the new row, (5) the genre follows undo.
-- **Not checked by hand:** all of these in the app, and (2) whether Hide desktop icons hides them in a real recording.
+- **Checked in the app (2026-12-29, debug build, mouse only):** (4) with a new annotation, and (5). Not checked: (1) and (2), which need a real recording, and (4) with paste.
 
-## 2026-12-18, ADR-123: Pasted masks take a free track, missing recent projects leave the list, Inset is Border (macOS done, Windows done, not checked by hand)
+## 2026-12-18, ADR-123: Pasted masks take a free track, missing recent projects leave the list, Inset is Border (macOS done, Windows done)
 
 ### Writer (macOS)
 - **Scope:** `pasteFromClipboard` puts a pasted mask on the first mask track where it overlaps nothing (or a new track) through the new `insertMaskOnFreeTrack`, which add-mask now uses too, and shifts its keyframes to the paste time. `openRecentProject` is used by every recent-projects list: a missing package shows "Project not found" and is removed from the list. Two new strings in 15 languages.
@@ -175,7 +175,7 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 
 ### Verifier (Windows)
 - **Result:** both happened on Windows too and are fixed; pasting has tests.
-- **Not checked by hand:** the message for a missing project.
+- **Checked in the app (2026-12-29, debug build, mouse only):** the message for a missing project. It stayed in Open recent until the window was opened again; fixed. Not checked: pasting with the keyboard.
 
 ## 2026-12-17, ADR-122: Editor keys belong to their own window, segment edge hover, Hide cursor animation (macOS done, Windows partly checked)
 
@@ -187,7 +187,7 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 
 ### Verifier (Windows)
 - **Result:** partly checked. While one editor exports, edits and undo in it are refused and work in the other (through MCP).
-- **Not checked by hand:** keys with two windows, the resize cursor at the end of a zoom near 0 s, the Hide cursor panel.
+- **Checked in the app (2026-12-29, debug build, mouse only):** the handles of a zoom from 0.05 s show at both ends, and the panel does not jump with Hide cursor. Not checked: keys with two windows, the shape of the mouse cursor.
 
 ## 2026-12-16, ADR-121: The MCP bridge opens the app only for a tool call (Windows done, macOS done)
 

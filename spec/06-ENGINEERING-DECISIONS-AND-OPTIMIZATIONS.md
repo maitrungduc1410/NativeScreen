@@ -2262,7 +2262,8 @@ switch to the other editor until the export ended.
   ones are gone from the catalog.
 
 - **Windows:** `InsertMaskOnFreeTrack` in `EditorSession.Segments.cs` serves adding and pasting, and keyframes move with the
-  mask. `Projects.OpenRecent` is used by the File menu, the start window and both recording menus.
+  mask. `Projects.OpenRecent` is used by the File menu, the recording bar's menu and the tray menu. The File menu
+  fills Open recent each time it opens: built once per window, it kept listing a project that was just removed.
 
 ## 124. ADR-124: Editor Stalls, Pasted Tracks in View, Crop Handles, Recording Folder Names, Hide Desktop Icons
 

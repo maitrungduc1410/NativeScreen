@@ -279,7 +279,11 @@ public sealed partial class EditorWindow : Window
     {
         var file = new MenuFlyoutSubItem { Text = Loc.T("File") };
         file.Items.Add(Menu("Open project...", () => _ = OpenProjectCommand()));
-        file.Items.Add(RecentMenu());
+        var recent = new MenuFlyoutSubItem { Text = Loc.T("Open recent") };
+        FillRecentMenu(recent);
+        // Projects opened, renamed or removed since then, also by another editor.
+        AppMenu.Opening += (_, _) => FillRecentMenu(recent);
+        file.Items.Add(recent);
         file.Items.Add(Menu("Create project from video", () => _ = ImportVideoCommand()));
         file.Items.Add(Menu("Create interactive showcase project", () => _ = Projects.Open(ShowcaseProject.WritePackage(AppSettings.Shared.ProjectsDirectory), Root.XamlRoot)));
         file.Items.Add(Menu("Import preset", () => _ = ImportPreset()));
@@ -1617,9 +1621,9 @@ public sealed partial class EditorWindow : Window
 
     private void Redo(object sender, RoutedEventArgs e) => session.Redo();
 
-    private MenuFlyoutSubItem RecentMenu()
+    private void FillRecentMenu(MenuFlyoutSubItem menu)
     {
-        var menu = new MenuFlyoutSubItem { Text = Loc.T("Open recent") };
+        menu.Items.Clear();
         foreach (var path in AppSettings.Shared.RecentProjects)
         {
             var target = path;
@@ -1627,7 +1631,6 @@ public sealed partial class EditorWindow : Window
         }
 
         menu.IsEnabled = menu.Items.Count > 0;
-        return menu;
     }
 
     private async Task OpenProjectCommand()
