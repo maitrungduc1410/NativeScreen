@@ -288,6 +288,10 @@ public final class ProjectSession: Identifiable {
                 : [track]
         }
 
+        // Crops saved before ADR-132 can end between two pixels.
+        let sourceSize = metadata.captureTarget.pixelSize
+        cleanedDoc.canvas.cropRect01 = cleanedDoc.canvas.cropRect01.snappedToPixels(width: sourceSize.width, height: sourceSize.height)
+
         self.packageURL = packageURL
         self.document = cleanedDoc
         self.metadata = metadata
@@ -542,6 +546,11 @@ public final class ProjectSession: Identifiable {
                 // Words without tracks read as a project saved before tracks existed: the next load would bring the deleted captions back.
                 next.captions.segments = []
             }
+        }
+
+        if next.canvas.cropRect01 != document.canvas.cropRect01 {
+            let sourceSize = metadata.captureTarget.pixelSize
+            next.canvas.cropRect01 = next.canvas.cropRect01.snappedToPixels(width: sourceSize.width, height: sourceSize.height)
         }
 
         guard next != document else { return }
@@ -1543,6 +1552,11 @@ public final class ProjectSession: Identifiable {
         }
     }
 
+    public func deleteAllZooms() {
+        mutate { $0.timeline.zooms.removeAll() }
+        selectedZoomId = nil
+    }
+
     public func addZoomAtPlayhead(presentation: ZoomPresentation = .screen) {
         let srcMs = committedSourceTimeMs
         let maxDur = metadata.durationMs
@@ -2159,8 +2173,14 @@ public final class ProjectSession: Identifiable {
         let srcH = Double(max(720, metadata.captureTarget.pixelSize.height))
         let aspect = document.canvas.effectiveAspectRatio(sourceWidth: srcW, sourceHeight: srcH)
         let outH = max(240.0, targetHeight)
-        let outW = max(200.0, round(outH * aspect))
-        let outputSize = CGSize(width: outW, height: outH)
+        var outputSize = CGSize(width: max(200.0, round(outH * aspect)), height: outH)
+        // Same rule as a video export: a crop just below the chosen height keeps its own pixels (ADR-132).
+        var config = HardwareVideoExporter.ExportConfiguration()
+        config.resolutionHeight = Int(outH)
+        let own = config.outputPixelSize(for: self)
+        if Double(own.height) < outH - 1 {
+            outputSize = CGSize(width: own.width, height: own.height)
+        }
 
         let composited = compositor.composeFrame(
             sourceVideoFrame: sourceCI,
@@ -3220,6 +3240,25 @@ public final class ProjectSession: Identifiable {
         if selectedShortcutId == cluster.id {
             selectedShortcutId = nil
         }
+    }
+
+    /// Deletes every shortcut on the timeline, recorded and added, with its tracks, in one undo step.
+    public func deleteAllShortcuts() {
+        let recordedStarts = detectedShortcutClusters.filter { !$0.isCustomSegment }.map(\.firstKeyDownMsInt)
+        mutate { doc in
+            let known = Set(doc.captions.deletedShortcutStartMs)
+            doc.captions.deletedShortcutStartMs += recordedStarts.filter { !known.contains($0) }
+            for start in recordedStarts {
+                doc.captions.shortcutTimingOverrides.removeValue(forKey: start)
+                doc.captions.shortcutKeyOverrides.removeValue(forKey: start)
+            }
+            let removed = Set(recordedStarts)
+            doc.captions.hiddenShortcutStartMs.removeAll { removed.contains($0) }
+            doc.captions.customShortcuts.removeAll()
+            doc.captions.shortcutStyleOverrides.removeAll()
+            doc.captions.shortcutTracks.removeAll()
+        }
+        selectedShortcutId = nil
     }
 
     /// Inserts a new custom shortcut segment on the given track (or at the playhead) into the available non-overlapping gap and selects it immediately.

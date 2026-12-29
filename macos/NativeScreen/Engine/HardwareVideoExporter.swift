@@ -276,6 +276,23 @@ public final class HardwareVideoExporter {
             let targetW = max(2, Int(round(Double(targetH) * safeAspect)) & ~1)
             return (targetW, targetH)
         }
+
+        /// The size of this project's export. A crop or a window slightly smaller than the chosen resolution keeps its
+        /// own pixels: 1920x1040 at 1080p would be enlarged by 4 %, which blurs all text (ADR-132).
+        @MainActor
+        public func outputPixelSize(for session: ProjectSession) -> (width: Int, height: Int) {
+            let canvas = session.document.canvas
+            let source = session.metadata.captureTarget.pixelSize
+            let chosen = outputPixelSize(canvasAspect: canvas.effectiveAspectRatio(
+                sourceWidth: Double(source.width), sourceHeight: Double(source.height)
+            ))
+            guard canvas.aspectRatioMode == .auto, canvas.paddingRatio < 0.0005, !session.usesDeviceMockup else { return chosen }
+            let ownW = Int((Double(source.width) * canvas.cropRect01.width).rounded())
+            let ownH = Int((Double(source.height) * canvas.cropRect01.height).rounded())
+            guard ownW >= 2, ownW.isMultiple(of: 2), ownH.isMultiple(of: 2),
+                  ownH < chosen.height, Double(ownH) >= Double(chosen.height) * 0.9 else { return chosen }
+            return (ownW, ownH)
+        }
     }
 
     // MARK: - 2. File Size & Export Time Estimators
@@ -1038,10 +1055,7 @@ public final class HardwareVideoExporter {
         await session.waitForHoverChanges()
         try await session.waitForPrivateRegions()
 
-        let sourceW = Double(session.metadata.captureTarget.pixelSize.width)
-        let sourceH = Double(session.metadata.captureTarget.pixelSize.height)
-        let aspect = session.document.canvas.effectiveAspectRatio(sourceWidth: sourceW, sourceHeight: sourceH)
-        let (targetW, targetH) = config.outputPixelSize(canvasAspect: aspect)
+        let (targetW, targetH) = config.outputPixelSize(for: session)
         let outputSize = CGSize(width: targetW, height: targetH)
 
         switch config.format {

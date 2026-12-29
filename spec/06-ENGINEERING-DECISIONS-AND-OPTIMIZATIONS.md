@@ -2496,3 +2496,37 @@ Issue #8 asks for a way to the exported file. macOS selects it in Finder after e
 frames. `FileReveal` now does it for video, subtitles and still frames, off the UI thread, with
 `SHOpenFolderAndSelectItems`: unlike `explorer.exe /select` it uses a window that already shows the folder. An export to the
 clipboard or by an agent shows nothing.
+
+## 132. ADR-132: A Cropped Recording Exports At Its Own Size
+
+Follow-up in issue #4: a 1920x1080 recording with the taskbar cropped away (1920x1040) still exports a little blurry at 1080p.
+
+- **Cause 1:** the output always took the chosen height, so 1920x1040 became 1994x1080. An enlargement of 4 % resamples every pixel.
+- **Cause 2:** a crop dragged with the mouse ends between two pixels (1040.4 px), which resamples even without a resize.
+- **The crop is snapped in the data** (`Rect01.snappedToPixels`), when a project opens and on every edit: whole start pixel, even
+  width and height, never larger than what the user drew. Below 16 px it stays as it is. The renderer needs no change.
+- **Own size** (`ExportConfiguration.outputPixelSize(for:)`): when the crop, or an uncropped window, is lower than the chosen height
+  but at least 90 % of it, the export uses its exact pixels. Only with aspect Auto, padding 0 and no device mockup. Video, GIF,
+  still frames and the size shown in the export panel follow it.
+- **Not changed:** a preset or custom aspect, padding, a crop below 90 % (the user chose the resolution to get a larger picture),
+  and downscaling. File size and time estimates still use the chosen height, the difference is within their range.
+
+| 1920x1040 crop with text, 1080p H.264 Studio | Output | SSIM against the recording |
+|---|---|---|
+| before | 1994x1080 | 0.978 |
+| own size | 1920x1040 | 0.994 |
+
+- A classic zoom resamples while it moves. The picture is at full sharpness again within 2 s after the end of the zoom.
+
+## 133. ADR-133: Keys to Finish and Pause a Recording (macOS)
+
+Issue #7 asks for them. Windows has them since ADR-130.
+
+- **Keys:** `Control+Shift+F` finishes, `Control+Shift+P` pauses and resumes, in every app. Same letters as on Windows, and
+  Command+Shift+F stays free for the search of other apps. The letters follow the current keyboard layout.
+- **Hot keys** (`RegisterEventHotKey` in `RecordingShortcuts`), not a key monitor: they need no permission and work in the sandbox.
+- **Held only while `isRecording`,** because no other app gets them meanwhile. When another app has one, its tooltip does not name it.
+- **Ignored while the discard question is open:** finishing there would save what the user is about to discard.
+- **No keycap:** `TelemetryRecorder` leaves them out of `keys.jsonl`.
+- The tooltip of the recording bar does not get into the video: it takes over `sharingType = .none` from the bar, and a window like
+  that stays out even when it opens after the start (measured on macOS 27).

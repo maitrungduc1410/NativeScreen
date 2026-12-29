@@ -251,6 +251,10 @@ public final class NativeSegmentContextMenuPresenter: NSObject {
             session.deleteZoom(zoomId: zoomId)
         })
 
+        menu.addItem(makeDestructiveCommandItem(title: "Remove all zoom ranges", symbolName: nil) {
+            session.deleteAllZooms()
+        })
+
         syncCustomItemViewWidths(in: menu, minimumWidth: 280)
         activeMenu = menu
         popUpTimelineMenuAboveCursor(menu: menu, at: pointInView, in: parentView)
@@ -536,6 +540,10 @@ public final class NativeSegmentContextMenuPresenter: NSObject {
             session.deleteShortcut(cluster)
         })
 
+        menu.addItem(makeDestructiveCommandItem(title: "Remove all shortcuts", symbolName: nil) {
+            session.deleteAllShortcuts()
+        })
+
         activeMenu = menu
         popUpTimelineMenuAboveCursor(menu: menu, at: pointInView, in: parentView)
     }
@@ -586,7 +594,7 @@ public final class NativeSegmentContextMenuPresenter: NSObject {
             session.deleteCameraLayout(id: layoutId)
         })
 
-        menu.addItem(makeDestructiveCommandItem(title: "Remove all layouts", symbolName: "trash") {
+        menu.addItem(makeDestructiveCommandItem(title: "Remove all layouts", symbolName: nil) {
             session.deleteAllCameraLayouts()
         })
 
@@ -658,7 +666,7 @@ public final class NativeSegmentContextMenuPresenter: NSObject {
             session.deleteVoiceover(id: voiceoverId)
         })
 
-        menu.addItem(makeDestructiveCommandItem(title: "Remove all voiceovers", symbolName: "trash") {
+        menu.addItem(makeDestructiveCommandItem(title: "Remove all voiceovers", symbolName: nil) {
             session.deleteAllVoiceovers()
         })
 

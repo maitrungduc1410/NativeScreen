@@ -137,7 +137,18 @@ public final class RecordingCoordinator {
     public static let shared = RecordingCoordinator()
 
     public var isHUDVisible: Bool = false
-    public var isRecording: Bool = false
+    public var isRecording: Bool = false {
+        didSet {
+            guard isRecording != oldValue else { return }
+            guard isRecording else { return RecordingShortcuts.shared.unregister() }
+            RecordingShortcuts.shared.register { [weak self] action in
+                switch action {
+                case .finish: Task { await self?.stopRecordingAndOpenEditor() }
+                case .pause: self?.togglePauseRecording()
+                }
+            }
+        }
+    }
     public var isRecordingPaused: Bool = false
     public var isCountingDown: Bool = false
     public var countdownRemainingSeconds: Double = 3.0
@@ -3515,7 +3526,7 @@ public struct RecordingHUDBarView: View {
         return HStack(spacing: 10) {
             // Left: Stop Recording Button (Red Stop-Circle Icon + Red Elapsed Timer `0:04`)
             HUDInteractiveItemButton(
-                tooltip: "Finish recording",
+                tooltip: RecordingShortcuts.shared.tooltip("Finish recording", .finish),
                 isSelected: false,
                 width: nil,
                 height: 42,
@@ -3554,7 +3565,7 @@ public struct RecordingHUDBarView: View {
             // Right: Pause/Resume (`⏸`), Restart (`↺`), and Trash/Discard (`🗑`)
             HStack(spacing: 6) {
                 HUDInteractiveItemButton(
-                    tooltip: coordinator.isRecordingPaused ? "Resume recording" : "Pause recording",
+                    tooltip: RecordingShortcuts.shared.tooltip(coordinator.isRecordingPaused ? "Resume recording" : "Pause recording", .pause),
                     isSelected: coordinator.isRecordingPaused,
                     width: 38,
                     height: 38,

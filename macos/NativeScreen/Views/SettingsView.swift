@@ -569,7 +569,9 @@ private struct ShortcutsSettingsTab: View {
         Shortcut(icon: "rectangle.inset.bottomleft.filled", title: "Record entire display", keys: "⌥ ⌘ 3"),
         Shortcut(icon: "macwindow", title: "Record single window", keys: "⌥ ⌘ 4"),
         Shortcut(icon: "rectangle.dashed", title: "Record area", keys: "⌥ ⌘ 5"),
-        Shortcut(icon: "record.circle", title: "Show / hide recording widget", keys: "⌥ ⌘ '")
+        Shortcut(icon: "record.circle", title: "Show / hide recording widget", keys: "⌥ ⌘ '"),
+        Shortcut(icon: "stop.circle", title: "Finish recording", keys: RecordingShortcuts.Action.finish.keys),
+        Shortcut(icon: "pause.circle", title: "Pause recording", keys: RecordingShortcuts.Action.pause.keys)
     ]
 
     private let editingShortcuts: [Shortcut] = [
@@ -629,6 +631,11 @@ private struct ShortcutsSettingsTab: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .padding(.top, 10)
+            if section == .recording {
+                Text("Finish and pause also work in other apps during a recording.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

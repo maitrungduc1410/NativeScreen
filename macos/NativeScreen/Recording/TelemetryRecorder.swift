@@ -356,7 +356,7 @@ public final class TelemetryRecorder {
             )
             queue.async { self.clicksAppender.append(ev) }
         case .keyDown:
-            if event.isARepeat {
+            if event.isARepeat || RecordingShortcuts.shared.owns(event) {
                 return
             }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

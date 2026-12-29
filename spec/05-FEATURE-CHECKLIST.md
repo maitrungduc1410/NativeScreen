@@ -107,6 +107,10 @@
   - [x] Post-recording Voiceover recording & audio file upload directly onto the timeline (multiple `Voiceovers` tracks with no overlap inside a track + `Close Voiceover editor` with `Independent` / `Synchronized` attach modes and `Hide & Mute original recording`).
   - [x] Cut a voiceover segment in split mode, with `C`, or from its right-click menu; both halves share one file (`spec/06` ADR-59).
 - [x] **Canvas Crop Tool:** Interactive crop modal & overlay to trim unwanted margins of the recorded screen/window.
+  - [x] **macOS:** a crop slightly lower than the chosen resolution exports at its own size, with its pixels unchanged (`spec/06` ADR-132).
+  - [ ] **Windows:** the same.
+- [x] **Remove all zoom ranges / Remove all shortcuts (macOS):** in the segment's context menu and the command menu, one undo step.
+  - [ ] **Windows:** the same. The zoom command is in the command menu already.
 - [x] **Reel Mode Safe-Zone Overlay:** Interactive TikTok, Instagram Reels & YouTube Shorts safe-zone preview overlay.
 - [x] **Extract Current Frame:** Dedicated `Export still frames` modal (`PNG` / `JPEG` squircle toggles, resolution up to `4K`, live preview) and instant `Copy current frame to clipboard`.
 - [x] **Command Menu (`⌘K`):** Global searchable command palette (`CommandMenuOverlayView`) with keyboard navigation across all editor actions.
@@ -114,6 +118,7 @@
 - [x] **Native Menu Bar:** `File` (Open recent, Open project, Open last project, Show previous projects, Create project from video, Import preset, Save, Save as, Show project in Finder, Remove project), `Edit` (Undo/Redo, Cut/Copy/Paste/Delete routed to text fields or the timeline selection), `Record` (New recording, Record display/window/area, `After Recording` action, Automatically create zooms), `Export` (Export, Quick export to clipboard/file, Show previous clipboard exports, Extract raw recording files, Export current frame as image), `View` (inspector tabs, waveform, loop playback, scrollbar, sidebar/timeline visibility, recording widget), `Window` (Reset windows positions). `Create interactive showcase project` lives in `File`.
 - [x] **Settings window** (General, Recording, Editing, Quick export, Shortcuts) and **light / dark appearance** (Settings + command menu).
 - [ ] Customizable and global (system-wide) keyboard shortcuts.
+  - [x] **macOS:** `Control+Shift+F` finishes and `Control+Shift+P` pauses a recording from any app (`spec/06` ADR-133).
   - [x] **Windows:** `Ctrl+Shift+F` finishes and `Ctrl+Shift+P` pauses a recording from any app (`spec/06` ADR-130).
 - [x] **Finished exports are shown in their folder,** selected in Finder or File Explorer (`spec/06` ADR-131).
 - [x] **App Icon:** white squircle with a purple to pink ring (matches the `record.circle` toolbar symbol). `AppIcon.icon` (Icon Composer, Liquid Glass with Default/Dark/Clear/Tinted on macOS 26+) plus `AppIcon.appiconset` PNGs rendered from it with `ictool` on the macOS 11 icon grid (824pt body in 1024, standard shadow) for macOS 15.

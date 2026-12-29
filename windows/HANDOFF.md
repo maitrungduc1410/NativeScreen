@@ -27,6 +27,50 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-29, macOS has the recording keys too (ADR-133)
+
+### Writer
+- **Answer to your question in issue #7:** yes, `Control+Shift+F` and `Control+Shift+P`, the same letters as on Windows. The leaking tooltip
+  is not a problem on macOS, and finished exports were shown in Finder already.
+- **Check on Windows:** press Ctrl+Shift+F while the question "Discard this recording?" is open. macOS ignores both keys there.
+  Otherwise the recording could be saved and then discarded, or the other way round.
+- **Optional:** one line in Settings, Shortcuts, that these two work in every app. New string in the catalog, all languages:
+  "Finish and pause also work in other apps during a recording."
+- **Built on macOS:** both schemes, `--verify-motion` 135 checks passed. Pause, resume and finish pressed in a real recording with
+  TextEdit in front.
+
+## 2026-12-29, Cropped recordings export at their own size (ADR-132), remove all zooms and shortcuts
+
+### Writer
+- **Why:** issue #4 (follow-up): 1920x1040 after cropping the taskbar exports as 1994x1080 and is still a little blurry. Issue #5:
+  delete all zooms or shortcuts at once.
+- **macOS source:** `Rect01.snappedToPixels` in `Models/ProjectDocument.swift`, `outputPixelSize(for:)` in
+  `Engine/HardwareVideoExporter.swift`, and in `Document/ProjectSession.swift` the snap in `init` and `mutate`,
+  `renderCurrentCompositedCGImage`, `deleteAllZooms` and `deleteAllShortcuts`.
+- **To port, #4:**
+  1. `Rect01.SnappedToPixels(width, height)` in `Models/Geometry.cs`. `EditorSession` applies it to `Canvas.CropRect01` on load and in
+     `Mutate` when the crop changed, once the source size is known. Not to the camera's crop.
+  2. An overload `ExportSettings.OutputSize(document, sourceWidth, sourceHeight)` with the rule. Keep `OutputSize(aspect)` for
+     `ExportEstimator`: its results are in the conformance fixtures and did not change.
+  3. Use it for: video and still in `ProjectExporter.cs` (lines 48 and 94), the size label and the HEVC check in
+     `EditorWindow.Dialogs.cs` (182 and 267), `CodecPasses.CanEncodeAsync` and its callers (`EditorWindow.xaml.cs:1016`,
+     `McpToolbox.cs:1420`). The HEVC try-out must get the size that is really exported, 1920x1040 is not 1994x1080.
+  4. Check that the compositor copies the pixels at 1:1: no Lanczos pass and no half pixel offset in `DrawScreen`.
+- **To port, #5:**
+  1. `Remove all zoom ranges` in `SegmentMenu` for a zoom, below `Remove`. Clear the zoom selection too, also for the existing command
+     in `EditorWindow.Commands.cs:236`.
+  2. `Remove all shortcuts` in `SegmentMenu` for a shortcut, below `Remove shortcut`, and in the command menu under Shortcuts, only when
+     there are any. It hides recorded shortcuts through `DeletedShortcutStartMs`, drops their overrides and hidden marks, and
+     deletes the added ones and all shortcut tracks. One undo step.
+  3. No shortcut key on the `Remove all` rows. Selecting several segments with Ctrl+A is not part of this.
+- **New string** (in the catalog, all languages): "Remove all shortcuts".
+- **Built on macOS:** both schemes, `--verify-motion` 127 checks passed. Real export of a text recording: 1920x1040, SSIM 0.994
+  against the recording, 0.978 at 1994x1080. Menus, command menu, undo and the size label checked in the running app.
+- **How to verify:** port `checkCroppedExportSize` from `MotionRegressionChecks.swift` (snap, sizes, a checkerboard that must come out
+  without a gray pixel, remove all with undo and reload). Then record a 1080p screen with small text, crop the taskbar, aspect Auto,
+  padding 0, export at 1080p as H.264 and HEVC. Expect 1920x1040 in the panel and in the file, and text as sharp as in the
+  recording. With padding, a preset aspect, 720p or 4K the size is the same as before.
+- **Risks / unsure:** `EditorSession` can be created before the source size is known. Without it, do not snap.
 ## 2026-12-29, Issues #7 and #8: tooltips in recordings, recording keys, exports shown in their folder (ADR-130, ADR-131)
 
 ### Verifier (Windows)

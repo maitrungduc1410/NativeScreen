@@ -2355,7 +2355,7 @@ private struct CommandMenuOverlayView: View {
                 icon: "trash",
                 isDestructive: true
             ) {
-                session.mutate { $0.timeline.zooms.removeAll() }
+                session.deleteAllZooms()
             })
         }
 
@@ -2547,6 +2547,18 @@ private struct CommandMenuOverlayView: View {
         ) {
             session.mutate { $0.captions.showSingleKeyShortcuts.toggle() }
         })
+
+        if !session.detectedShortcutClusters.isEmpty {
+            items.append(EditorCommandItem(
+                id: "removeAllShortcuts",
+                group: "Shortcuts",
+                title: "Remove all shortcuts",
+                icon: "trash",
+                isDestructive: true
+            ) {
+                session.deleteAllShortcuts()
+            })
+        }
 
         // 6B. Camera Layouts, Voiceovers & Device Mockups
         items.append(EditorCommandItem(
@@ -2902,7 +2914,7 @@ private struct ExportSettingsModalView: View {
     }
 
     private var outputPixels: (width: Int, height: Int) {
-        config.outputPixelSize(canvasAspect: canvasAspect)
+        config.outputPixelSize(for: session)
     }
 
     private var durationMs: Double {

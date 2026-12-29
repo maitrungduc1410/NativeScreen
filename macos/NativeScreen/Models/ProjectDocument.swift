@@ -43,6 +43,21 @@ public struct Rect01: Codable, Equatable, Hashable, Sendable {
         let ch = max(0.02, min(1.0 - cy, height))
         return Rect01(x: cx, y: cy, width: cw, height: ch)
     }
+
+    /// The largest rectangle inside this one that starts on a whole pixel and has an even width and height. A crop
+    /// between two pixels blurs text even when the picture is not resized, and video sizes are even (ADR-132).
+    public func snappedToPixels(width sourceWidth: Int, height sourceHeight: Int) -> Rect01 {
+        guard self != .full else { return self }
+        func snap(_ start: Double, _ length: Double, _ total: Int) -> (start: Double, length: Double)? {
+            let size = Double(total)
+            let first = (start * size - 0.01).rounded(.up) + 0 // + 0: a start of 0 rounds to -0
+            let last = ((start + length) * size + 0.01).rounded(.down)
+            let count = ((last - first) / 2).rounded(.down) * 2
+            return count >= 16 ? (first / size, count / size) : nil
+        }
+        guard let h = snap(x, width, sourceWidth), let v = snap(y, height, sourceHeight) else { return self }
+        return Rect01(x: h.start, y: v.start, width: h.length, height: v.length)
+    }
 }
 
 public struct SpringConfig: Codable, Equatable, Hashable, Sendable {

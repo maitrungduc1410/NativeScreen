@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import CoreGraphics
 import CoreImage
@@ -348,6 +349,8 @@ enum MotionRegressionChecks {
         session.mutate { $0.canvas.cropRect01 = .full }
         let fullCamera = session.trajectorySolver.evaluate(atTimelineMs: 1000).camera.center01.y
         try check("crop edit invalidates camera trajectory", abs(cropCamera - fullCamera) > 0.05)
+        try checkCroppedExportSize(root: root, compositor: compositor, check: check)
+        try checkRecordingShortcuts(check: check)
         session.mutate { doc in
             doc.timeline.zooms.removeAll()
             doc.timeline.slices = [ClipSlice(sourceStartMs: 0, sourceEndMs: 2000),
@@ -515,6 +518,114 @@ enum MotionRegressionChecks {
         try Data().write(to: root.appendingPathComponent("recording/telemetry/clicks.jsonl"))
         try Data().write(to: root.appendingPathComponent("recording/telemetry/keys.jsonl"))
         return try ProjectSession.load(from: root)
+    }
+
+    /// The recording keys are held only during a recording and never become a keycap (ADR-133).
+    private static func checkRecordingShortcuts(check: (String, @autoclosure () -> Bool) throws -> Void) throws {
+        let shortcuts = RecordingShortcuts.shared
+        func press(_ letter: String, _ flags: NSEvent.ModifierFlags) -> NSEvent? {
+            guard let code = RecordingShortcuts.keyCode(for: letter) else { return nil }
+            return NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code
+            )
+        }
+        guard let finish = press("f", [.control, .shift]), let pause = press("p", [.control, .shift, .capsLock]),
+              let other = press("k", [.control, .shift]), let withCommand = press("f", [.control, .shift, .command]) else {
+            return try check("recording keys exist in the keyboard layout", false)
+        }
+        try check("recording keys are free without a recording", !shortcuts.owns(finish))
+        for _ in 0..<2 { // The second round fails when the first did not release them.
+            shortcuts.register { _ in }
+            defer { shortcuts.unregister() }
+            try check("recording keys get no keycap", shortcuts.owns(finish) && shortcuts.owns(pause))
+            try check("other shortcuts keep their keycap", !shortcuts.owns(other) && !shortcuts.owns(withCommand))
+            try check("a recording tooltip names its keys", shortcuts.tooltip("Finish recording", .finish).hasSuffix("(⌃ ⇧ F)"))
+        }
+        try check("recording keys are released with the recording", !shortcuts.owns(finish))
+    }
+
+    /// A cropped recording exports at its own size when that is close to the chosen one, with its pixels unchanged (ADR-132),
+    /// and the timeline's zooms and shortcuts can be removed at once.
+    private static func checkCroppedExportSize(root: URL, compositor: MetalFrameCompositor,
+                                               check: (String, @autoclosure () -> Bool) throws -> Void) throws {
+        let slop = Rect01(x: 0, y: 0, width: 1, height: 1040.4 / 1080).snappedToPixels(width: 1920, height: 1080)
+        try check("a crop snaps to whole even pixels", abs(slop.height * 1080 - 1040) < 0.0001 && slop.width == 1 && slop.x.sign == .plus)
+        let inner = Rect01(x: 10.4 / 1920, y: 20.6 / 1080, width: 1801.2 / 1920, height: 901.9 / 1080).snappedToPixels(width: 1920, height: 1080)
+        try check("a snapped crop stays inside what was picked",
+                  abs(inner.x * 1920 - 11) < 0.0001 && abs(inner.width * 1920 - 1800) < 0.0001
+                  && abs(inner.y * 1080 - 21) < 0.0001 && abs(inner.height * 1080 - 900) < 0.0001)
+        let again = inner.snappedToPixels(width: 1920, height: 1080)
+        try check("snapping twice changes nothing", abs(again.x - inner.x) < 1e-9 && abs(again.y - inner.y) < 1e-9
+                  && abs(again.width - inner.width) < 1e-9 && abs(again.height - inner.height) < 1e-9)
+
+        var document = ProjectDocument(name: "Crop size")
+        document.canvas.aspectRatioMode = .auto
+        document.canvas.paddingRatio = 0
+        document.canvas.cropRect01 = Rect01(x: 0, y: 7.5 / 1080, width: 1, height: 1040.7 / 1080)
+        document.frameStyle.borderRadius = 0
+        document.frameStyle.shadow.enabled = false
+        document.frameStyle.inset.enabled = false
+        document.cursor.hidden = true
+        document.timeline.slices = [ClipSlice(sourceStartMs: 0, sourceEndMs: 4000)]
+        document.timeline.zooms = [ZoomBlock(sourceStartMs: 2000, sourceEndMs: 3000, scale: 2)]
+        let session = try makeSession(document, cursor: [], size: PixelDimensions(width: 1920, height: 1080), root: root.appendingPathComponent("crop-size"))
+        func size(_ height: Int) -> [Int] {
+            var config = HardwareVideoExporter.ExportConfiguration()
+            config.resolutionHeight = height
+            let result = config.outputPixelSize(for: session)
+            return [result.width, result.height]
+        }
+        try check("a crop close to 1080p keeps its own size", size(1080) == [1920, 1040])
+        try check("other resolutions are unchanged", size(2160)[1] == 2160 && size(720)[1] == 720)
+
+        // One-pixel stripes in both directions: any resampling turns them gray.
+        let width = 1920, height = 1080
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width where (x + y) % 2 == 0 {
+                let index = (y * width + x) * 4
+                bytes[index] = 0; bytes[index + 1] = 0; bytes[index + 2] = 0
+            }
+        }
+        let pattern = CIImage(bitmapData: Data(bytes), bytesPerRow: width * 4, size: CGSize(width: width, height: height),
+                              format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        func grayPixels(_ size: CGSize) throws -> Int {
+            let frame = try raster(compositor.composeFrame(sourceVideoFrame: pattern, sourceTimeMs: 100, timelineTimeMs: 100,
+                                                           session: session, outputSize: size), compositor: compositor, size: size)
+            let pixels = rgba(frame)
+            return stride(from: 0, to: pixels.count, by: 4).reduce(0) { $0 + (pixels[$1] > 8 && pixels[$1] < 247 ? 1 : 0) }
+        }
+        let own = try grayPixels(CGSize(width: 1920, height: 1040)), enlarged = try grayPixels(CGSize(width: 1994, height: 1080))
+        fputs("cropped export: \(own) gray pixels at its own size, \(enlarged) when enlarged to 1080p\n", stderr)
+        try check("a cropped export at its own size keeps every pixel", own == 0 && enlarged > 100_000)
+
+        session.mutate { $0.canvas.cropRect01 = Rect01(x: 0, y: 0, width: 1, height: 900.0 / 1080) }
+        try check("a much smaller crop still fills the chosen resolution", size(1080)[1] == 1080)
+        session.mutate { $0.canvas.cropRect01 = Rect01(x: 0, y: 0, width: 1, height: 1040.4 / 1080); $0.canvas.paddingRatio = 0.1 }
+        try check("padding keeps the chosen resolution", size(1080)[1] == 1080)
+        session.mutate { $0.canvas.paddingRatio = 0; $0.canvas.aspectRatioMode = .preset }
+        try check("a fixed aspect ratio keeps the chosen resolution", size(1080) == [1920, 1080])
+
+        let zoomId = session.document.timeline.zooms[0].id
+        session.selectZoom(zoomId)
+        session.deleteAllZooms()
+        try check("remove all zooms clears the track and the selection", session.document.timeline.zooms.isEmpty && session.selectedZoomId == nil)
+
+        // Recorded shortcuts are found again on every load, so they must stay deleted after one.
+        let keys = [KeyStrokeEvent(t: 600, kind: "shortcut", modifiers: ["Cmd"], key: "K"),
+                    KeyStrokeEvent(t: 3200, kind: "shortcut", modifiers: ["Cmd"], key: "S")]
+        func withShortcuts(_ document: ProjectDocument) -> ProjectSession {
+            ProjectSession(packageURL: session.packageURL, document: document, metadata: session.metadata, keyEvents: keys)
+        }
+        let typed = withShortcuts(session.document)
+        let found = typed.detectedShortcutClusters.count
+        typed.deleteAllShortcuts()
+        try check("remove all shortcuts clears the timeline", found == 2 && typed.detectedShortcutClusters.isEmpty
+                  && typed.document.captions.shortcutTracks.isEmpty)
+        try check("removed shortcuts stay removed after a reload", withShortcuts(typed.document).detectedShortcutClusters.isEmpty)
+        typed.undo()
+        try check("one undo brings all shortcuts back", typed.detectedShortcutClusters.count == 2)
     }
 
     private static func stripeImage() throws -> CIImage {
