@@ -81,8 +81,7 @@ public static class CaptureTargets
         var results = new List<CaptureWindow>();
         EnumWindows((hwnd, _) =>
         {
-            var excluded = GetWindowDisplayAffinity(hwnd, out var affinity) && affinity != 0;
-            if (!excluded && Describe(hwnd, -1) is { } window)
+            if (!IsExcludedFromCapture(hwnd) && Describe(hwnd, -1) is { } window)
             {
                 results.Add(window);
             }
@@ -116,6 +115,8 @@ public static class CaptureTargets
     /// <summary>Hidden from every capture on this machine, including this app's own recording.</summary>
     public static void SetExcludedFromCapture(nint hwnd, bool excluded) =>
         SetWindowDisplayAffinity(hwnd, excluded ? (uint)CapturePolicy.ExcludeFromCapture : 0);
+
+    public static bool IsExcludedFromCapture(nint hwnd) => GetWindowDisplayAffinity(hwnd, out var affinity) && affinity != 0;
 
     private static CaptureWindow? Describe(nint hwnd, int excludedProcess)
     {

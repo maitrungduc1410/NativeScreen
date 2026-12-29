@@ -1114,6 +1114,7 @@ internal sealed class EditorTools(Window window, EditorSession session, EditorSo
         {
             await File.WriteAllTextAsync(path, text);
             toast(Loc.F("Exported %@", Path.GetFileName(path)));
+            FileReveal.Show(path);
         }
     }
 

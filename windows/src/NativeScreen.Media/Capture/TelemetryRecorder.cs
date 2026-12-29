@@ -156,6 +156,9 @@ public sealed class TelemetryRecorder : IDisposable
     /// </summary>
     public static volatile bool IsDrawing;
 
+    /// <summary>Keys that control the recording with Ctrl+Shift. They are not part of the demo, so they get no keycap (spec/06 ADR-130).</summary>
+    public static volatile int[] AppShortcutKeys = [];
+
     private nint MouseHook(int code, nint message, nint data)
     {
         if (code >= 0 && !IsDrawing)
@@ -363,6 +366,11 @@ public sealed class TelemetryRecorder : IDisposable
 
         // A held key repeats its down event; the macOS recorder ignores repeats too.
         if (!downKeys.Add(vk) || KeyTelemetry.IsModifier(vk) || Elapsed(item.HostMs) is not { } t)
+        {
+            return;
+        }
+
+        if (controlDown && shiftDown && !altDown && !metaDown && AppShortcutKeys.Contains(vk))
         {
             return;
         }

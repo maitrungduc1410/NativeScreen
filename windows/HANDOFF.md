@@ -27,6 +27,16 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-29, Issues #7 and #8: tooltips in recordings, recording keys, exports shown in their folder (ADR-130, ADR-131)
+
+### Verifier (Windows)
+- **Result:** PASS. Reproduced first: the frame had "Finish recording" in it. With the fix the tooltip window is left out of
+  capture and no frame has it while the pointer is on the bar. Exporting twice used one File Explorer window with the new
+  file selected, also with a comma and Vietnamese letters in the path. Core 485, Rendering 81 and Media 53 tests pass.
+- **Checked in part:** both keys are held during a recording and free after it.
+- **Not checked by hand:** pressing the keys, and the folder opening after a video or subtitle export (the save dialog).
+- **For macOS:** issue #7 asks for keys to finish and pause. Decide whether macOS gets them too. No new strings.
+
 ## 2026-12-26, Hide sensitive data and Hide faces no longer use the timeline (ADR-127)
 
 ### Writer

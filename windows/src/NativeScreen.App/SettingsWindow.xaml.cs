@@ -19,7 +19,9 @@ public sealed partial class SettingsWindow : Window
         ("Export", "Ctrl+E"),
         ("Command menu", "Ctrl+K"),
         ("Settings", "Ctrl+,"),
-        ("Inspector tabs", "Ctrl+1 to Ctrl+0")
+        ("Inspector tabs", "Ctrl+1 to Ctrl+0"),
+        ("Finish recording", RecordingShortcuts.FinishKeys),
+        ("Pause recording", RecordingShortcuts.PauseKeys)
     ];
 
     private const double MinimumClientHeight = 320;

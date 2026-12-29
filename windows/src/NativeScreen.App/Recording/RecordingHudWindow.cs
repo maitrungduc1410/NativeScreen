@@ -30,6 +30,8 @@ public sealed partial class RecordingHudWindow : Window
 
     private static RecordingHudWindow? shared;
 
+    private readonly RecordingShortcuts shortcuts;
+
     private readonly StackPanel bar = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Grid root = new();
     private readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -134,6 +136,7 @@ public sealed partial class RecordingHudWindow : Window
 
         RemoveWindowFrame(Handle);
         AppWindow.IsShownInSwitchers = false;
+        shortcuts = new RecordingShortcuts(Handle, () => _ = StopAndOpen(), TogglePause);
         tick.Tick += (_, _) => elapsed.Text = FormatElapsed(Elapsed());
         countdownTimer.Tick += (_, _) => CountdownTick();
         meterTimer.Tick += (_, _) => MeterTick();
@@ -335,7 +338,7 @@ public sealed partial class RecordingHudWindow : Window
         if (tooltip is not null)
         {
             Ui.Tip(button, tooltip);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tooltip);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, A11y.FromTooltip(tooltip));
         }
 
         button.Click += (_, _) => click();
@@ -1274,9 +1277,9 @@ public sealed partial class RecordingHudWindow : Window
         }
 
         busy = true;
-        AppExclusion(true);
         // The notes leave capture before the recorder starts: its first frame is the recording's first frame.
         notes?.LeaveOutOfCapture();
+        AppExclusion(true);
         try
         {
             // The recorder opens the same devices, so the meter and the preview let go of them first.
@@ -1332,6 +1335,7 @@ public sealed partial class RecordingHudWindow : Window
                 recordedArea = new RecordedAreaHighlight(chosen.Rect, chosen.Display.Scale);
             }
 
+            shortcuts.Register();
             ShowRecording();
         }
         catch (Exception exception) when (exception is SharpGen.Runtime.SharpGenException or COMException or IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -1372,10 +1376,10 @@ public sealed partial class RecordingHudWindow : Window
         var stopRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, Padding = new Thickness(10, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
         stopRow.Children.Add(stopIcon);
         stopRow.Children.Add(elapsed);
-        bar.Children.Add(Item(stopRow, "Finish recording", () => _ = StopAndOpen(), null, 42));
+        bar.Children.Add(Item(stopRow, shortcuts.WithKeys("Finish recording", RecordingShortcuts.FinishKeys), () => _ = StopAndOpen(), null, 42));
         bar.Children.Add(new Border { Width = 1, Height = 26, Background = Ui.Rgb(1, 1, 1, 0.20) });
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        actions.Children.Add(Item(Ui.Icon(isPaused ? "" : "", 17, Ui.Rgb(1, 1, 1, 0.9)), isPaused ? "Resume recording" : "Pause recording", TogglePause, 38, 38, isPaused));
+        actions.Children.Add(Item(Ui.Icon(isPaused ? "" : "", 17, Ui.Rgb(1, 1, 1, 0.9)), shortcuts.WithKeys(isPaused ? "Resume recording" : "Pause recording", RecordingShortcuts.PauseKeys), TogglePause, 38, 38, isPaused));
         actions.Children.Add(Item(Ui.Icon("", 16.5, Ui.Rgb(1, 1, 1, 0.9)), "Restart recording", () => Guard(Restart, "restarting a recording"), 38, 38));
         actions.Children.Add(Item(Ui.Icon("", 16, Ui.Rgb(1, 1, 1, 0.9)), "Cancel & delete recording", () => Guard(ConfirmDelete, "deleting a recording"), 38, 38));
         bar.Children.Add(actions);
@@ -1483,6 +1487,8 @@ public sealed partial class RecordingHudWindow : Window
             CrashLog.Note($"recorder stopped ({lastDuration.DurationMs:F0} ms, failed {lastRecordingFailed})");
         }
 
+        // After the recorder, which still has to leave the last key press out.
+        shortcuts.Unregister();
         capturing = false;
         UpdateDevices();
     }
@@ -1739,7 +1745,18 @@ public sealed partial class RecordingHudWindow : Window
     /// Only the recording UI stays off camera: editors are recordable, so editing can be demoed. The bar is excluded only while
     /// recording, so a screenshot of it works the rest of the time.
     /// </summary>
-    private void AppExclusion(bool excluded) => CaptureTargets.SetExcludedFromCapture(Handle, excluded);
+    private void AppExclusion(bool excluded)
+    {
+        CaptureTargets.SetExcludedFromCapture(Handle, excluded);
+        if (excluded)
+        {
+            RecordingPopups.Start();
+        }
+        else
+        {
+            RecordingPopups.Stop();
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Point32

@@ -2475,3 +2475,24 @@ Reported in issue #4: exports are a little blurry, and HEVC stops with `MF_E_TOP
   taskbar away. The crop is part of the cache key.
 - **Not changed:** a 1080p recording exported at 2160p is enlarged with bilinear sampling on both platforms, which looks soft.
   Another filter is a decision for both. No CPU or GPU switch: the software encoder was not better.
+
+## 130. ADR-130: Tooltips of the Recording Bar Stay Out of the Video, Keys to Finish and Pause (Windows)
+
+Reported in issue #7: "Finish recording" is in the recorded video, and ending a recording always needs the mouse.
+
+- **Cause:** WinUI shows a tooltip or menu in a window of its own. `WDA_EXCLUDEFROMCAPTURE` on the bar does not reach it, so
+  hovering the stop button, which everyone does to stop, put its tooltip at the end of the video. Same rule as ADR-08 on macOS.
+- **Decision:** `RecordingPopups` hooks the messages of the UI thread while recording (`WH_CALLWNDPROC`) and leaves a window
+  out when its owner is left out, before it shows. An event after opening would be a frame late. Popups already open at the
+  start are covered as well. Afterwards all of them can be captured again. Tooltips of editors stay in recordings.
+- **Keys:** `Ctrl+Shift+F` finishes, `Ctrl+Shift+P` pauses and resumes (`RecordingShortcuts`, `RegisterHotKey`). A plain letter
+  would end the recording while the user types. They are held only while a recording runs, because no other app gets them
+  meanwhile. When another app already has one, the tooltip does not show it. They are left out of `keys.jsonl`, so they
+  never become a keycap. macOS has no such keys yet.
+
+## 131. ADR-131: A Finished Export Is Shown in Its Folder (Windows)
+
+Issue #8 asks for a way to the exported file. macOS selects it in Finder after every export; Windows did so only for still
+frames. `FileReveal` now does it for video, subtitles and still frames, off the UI thread, with
+`SHOpenFolderAndSelectItems`: unlike `explorer.exe /select` it uses a window that already shows the folder. An export to the
+clipboard or by an agent shows nothing.

@@ -466,6 +466,7 @@ public sealed partial class EditorWindow
 
             CrashLog.Note("export finished");
             ShowExported(name, hevcFailure);
+            FileReveal.Show(destination);
             _ = ReviewPrompt.NoteSuccessfulExport(this, () => !closed && !session.IsExportRunning);
         }
         catch (OperationCanceledException)
@@ -880,7 +881,7 @@ public sealed partial class EditorWindow
             AppSettings.Shared.StillExportFolder = folder;
             AppSettings.Shared.Save();
             ExportOverlay.Visibility = Visibility.Collapsed;
-            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose();
+            FileReveal.Show(path);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SharpGen.Runtime.SharpGenException)
         {
