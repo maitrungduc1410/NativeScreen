@@ -34,6 +34,8 @@ public sealed partial class FrameCompositor
             PersonMasks = request.PersonMasks,
             HiddenAnnotationId = request.HiddenAnnotationId,
             CameraOnly = true,
+            PrivateCover = request.PrivateCover,
+            ScreenFrameMs = request.ScreenFrameMs ?? request.ScreenFrame?.PresentationMs,
             Screen = picture,
             ScreenWidth = width,
             ScreenHeight = height

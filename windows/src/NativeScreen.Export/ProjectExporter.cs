@@ -22,7 +22,11 @@ public sealed record ExportSource(
     Func<IPersonMaskSource?>? PersonMasks = null,
     bool CameraOnly = false,
     MotionPointSize? PointSize = null,
-    Task<IReadOnlyList<double>>? HoverChanges = null);
+    Task<IReadOnlyList<double>>? HoverChanges = null,
+    Task<PrivateCover?>? PrivateCover = null);
+
+/// <summary>The scan for Hide sensitive data or Hide faces failed, so the file would show what should be hidden.</summary>
+public sealed class PrivateScanException() : IOException("The recording could not be checked for sensitive data. Try again, or turn off Hide sensitive data and Hide faces.");
 
 /// <summary>
 /// Sequential decode, compose, encode on its own thread and its own compositor, so a running export never touches the
@@ -48,9 +52,11 @@ public sealed class ProjectExporter(ExportSource source)
         var faceTrack = WaitForFaceTrack();
         var masks = source.PersonMasks?.Invoke();
         using var ownedMasks = masks as IDisposable;
+        var cover = source.PrivateCover?.GetAwaiter().GetResult();
         var layer = compositor.Compose(
             new ComposeRequest
             {
+                PrivateCover = cover,
                 Document = document,
                 Trajectory = Solve(document),
                 SourceMs = sourceMs,
@@ -77,6 +83,9 @@ public sealed class ProjectExporter(ExportSource source)
     private PlaybackTrajectorySolver Solve(ProjectDocument document) =>
         new(source.SourceDurationMs, source.CursorEvents, source.ClickEvents, document, source.PointSize, hoverChangeTimesMs: source.HoverChanges?.GetAwaiter().GetResult());
 
+    private PrivateCover? WaitForPrivateCover(CancellationToken cancel) =>
+        source.PrivateCover?.WaitAsync(cancel).GetAwaiter().GetResult();
+
     private void Run(string path, ExportSettings settings, IProgress<ExportProgress>? progress, CancellationToken cancel)
     {
         var document = source.Document;
@@ -86,6 +95,8 @@ public sealed class ProjectExporter(ExportSource source)
         var total = ExportPlan.FrameCount(mapper.TotalTimelineDurationMs, settings.Fps);
         var frameMs = 1000.0 / settings.Fps;
         var trajectory = Solve(document);
+        // Before the file is created: a scan can still be running, and nothing private may get into the file.
+        var cover = WaitForPrivateCover(cancel);
 
         using var compositor = new FrameCompositor();
         using var screen = OpenSequential(source.Tracks.DisplayVideo);
@@ -93,15 +104,16 @@ public sealed class ProjectExporter(ExportSource source)
         var faceTrack = WaitForFaceTrack();
         var masks = source.PersonMasks?.Invoke();
         using var ownedMasks = masks as IDisposable;
-        var audio = settings.Format == ExportFormat.Gif ? null : OpenAudio(mapper);
+        // Everything that can fail comes before the file is created, and the writer cleans up after its own failure.
+        using var reader = settings.Format == ExportFormat.Gif ? new TextureReader(compositor.Device, width, height) : null;
+        using var converter = settings.Format == ExportFormat.Gif ? null : new GpuNv12Converter(compositor.Device, compositor.Context, width, height);
+        var nv12 = new byte[width * height * 3 / 2];
+        using var audio = settings.Format == ExportFormat.Gif ? null : OpenAudio(mapper);
         var bitrate = ExportEstimator.TargetMp4Bitrate(settings.Compression, settings.Mp4Codec, width, height, settings.Fps);
         var writer = settings.Format == ExportFormat.Gif
             ? null
-            : new VideoFileWriter(path, width, height, settings.Fps, bitrate, settings.Mp4Codec == Mp4CodecOption.H265, fragmented: false, audio is null ? null : AudioMixer.OutputFormat);
+            : new VideoFileWriter(path, width, height, settings.Fps, bitrate, settings.Mp4Codec == Mp4CodecOption.H265, fragmented: false, audio is null ? null : AudioMixer.OutputFormat, Tuning(settings));
         var gif = settings.Format == ExportFormat.Gif ? new GifFileWriter(path, width, height, !settings.GifDisableLoop) : null;
-        using var reader = gif is null ? null : new TextureReader(compositor.Device, width, height);
-        var nv12 = new byte[width * height * 3 / 2];
-        using var converter = writer is null ? null : new GpuNv12Converter(compositor.Device, compositor.Context, width, height);
         try
         {
             for (var index = 0; index < total; index++)
@@ -111,6 +123,7 @@ public sealed class ProjectExporter(ExportSource source)
                 var layer = compositor.Compose(
                     new ComposeRequest
                     {
+                        PrivateCover = cover,
                         Document = document,
                         Trajectory = trajectory,
                         SourceMs = mapper.SourceTime(timelineMs).SourceMs,
@@ -154,11 +167,12 @@ public sealed class ProjectExporter(ExportSource source)
             gif?.Cancel();
             throw;
         }
-        finally
-        {
-            audio?.Dispose();
-        }
     }
+
+    // Studio keeps one quality instead of one bitrate, as on macOS: a tight average starves the difficult pictures. At 85 the
+    // files stay inside the size estimate (spec/06 ADR-129).
+    private static VideoEncoderTuning Tuning(ExportSettings settings) =>
+        new() { Quality = settings.Compression == ExportCompression.Studio ? 85u : null };
 
     // Exports wait for the scan, so a sticker is not missing from the start of the video.
     private FaceTrack? WaitForFaceTrack() => source.FaceTrack?.GetAwaiter().GetResult();

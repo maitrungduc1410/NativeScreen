@@ -161,6 +161,7 @@ public sealed partial class FrameCompositor : IDisposable
         wallpaperView?.Dispose();
 
         linearClamp?.Dispose();
+        scissored?.Dispose();
         quadConstants?.Dispose();
         blurConstants?.Dispose();
         maskConstants?.Dispose();

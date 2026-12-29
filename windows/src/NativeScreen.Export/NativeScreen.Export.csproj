@@ -4,6 +4,7 @@
     <RootNamespace>NativeScreen.Export</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="NativeScreen.Rendering.Tests" />
     <ProjectReference Include="..\NativeScreen.Core\NativeScreen.Core.csproj" />
     <ProjectReference Include="..\NativeScreen.Media\NativeScreen.Media.csproj" />
     <ProjectReference Include="..\NativeScreen.Rendering\NativeScreen.Rendering.csproj" />

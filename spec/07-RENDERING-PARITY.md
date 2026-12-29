@@ -89,6 +89,12 @@ All numbers below come from `composeFrame`. `S = canvasScale = outputHeight / 90
 - **Orientation:** every path keeps the background upright: the bake, the crossfade and export (`spec/06` ADR-32).
 
 ### Pass 2: Masks on the source screen (`applyMultiTrackMasks`)
+
+Hide faces, then Hide sensitive data, are drawn before the masks (`coverPrivateRegions`, `spec/06` ADR-127), also when there are no
+masks. Per kind the picture is blurred once at quarter size and shows through the boxes. `tallest` is the height of the tallest
+visible box in source pixels. Faces: circles of radius `height / 2`, sigma `clamp(tallest * 0.16, 12, 160)`, not rounded to whole
+pixels. Text: boxes rounded outward to whole pixels, corner `min(min(w, h) / 2, 8 * H / 900)`, sigma `clamp(tallest * 0.6, 40, 160)`.
+
 **Camera-only recordings** (`captureTarget.mode == camera`): first the source frame goes through the camera preparation of §7
 (mirror unless `camera.mirror`, background, color grade, sharpen, sticker placed from the face track at the source time)
 with `cropRect01` treated as full, then

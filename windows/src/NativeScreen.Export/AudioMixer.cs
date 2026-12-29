@@ -171,14 +171,24 @@ public sealed class AudioMixer : IDisposable
         right += r * gain;
     }
 
-    /// <summary>Linear interpolation over decoded blocks. Sequential reads never seek; a jump over a cut does.</summary>
-    private sealed class AudioCursor(AudioFileReader reader) : IDisposable
+    /// <summary>
+    /// Linear interpolation over decoded blocks. Sequential reads never seek; a jump over a cut does. Where the file has
+    /// no samples (before the first block after a seek, or between two blocks) it is silent and waits for the next block:
+    /// seeking again lands on the same block, once per sample (spec/06 ADR-128).
+    /// </summary>
+    internal sealed class AudioCursor(AudioFileReader reader) : IDisposable
     {
         private const double SeekThresholdMs = 200;
         private short[] samples = [];
         private double blockStartMs;
         private double blockEndMs;
+
+        // From here to the block's start there is nothing to hear.
+        private double coveredFromMs;
         private bool ended;
+
+        /// <summary>For the tests.</summary>
+        public int Seeks { get; private set; }
 
         public static AudioCursor? Open(string path) =>
             AudioFileReader.TryOpen(path) is { } reader ? new AudioCursor(reader) : null;
@@ -189,13 +199,15 @@ public sealed class AudioMixer : IDisposable
         {
             left = 0;
             right = 0;
-            if (positionMs < blockStartMs - 0.001 || positionMs > blockEndMs + SeekThresholdMs)
+            if (positionMs < coveredFromMs - 0.001 || (positionMs > blockEndMs + SeekThresholdMs && !ended))
             {
+                Seeks++;
                 reader.Seek(positionMs);
                 ended = false;
                 blockEndMs = blockStartMs = positionMs;
                 samples = [];
                 Load();
+                coveredFromMs = Math.Min(positionMs, blockStartMs);
             }
 
             while (positionMs >= blockEndMs && !ended)
@@ -229,6 +241,7 @@ public sealed class AudioMixer : IDisposable
                 return;
             }
 
+            coveredFromMs = Math.Min(blockEndMs, read.StartMs);
             samples = read.Samples;
             blockStartMs = read.StartMs;
             blockEndMs = read.StartMs + samples.Length / reader.Channels * 1000.0 / reader.SampleRate;

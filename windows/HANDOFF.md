@@ -71,7 +71,15 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
   that glide without shaking, change together with the shot, and cover people in the background as well.
 - **Risks / unsure:** scan time on a slow PC.
 
-## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out, HEVC export fails (Windows only, ready to start)
+### Verifier (Windows)
+- **Result:** PASS in tests and in the app through MCP: export waits for the scan, no new track, off and on again without a scan,
+  reopening reads the file, new phrases start over, closing stops the scan. Numbers and differences in `spec/06` "ADR-127 on Windows".
+- **Not checked by hand:** the progress bar in the inspector and playback with the covers on.
+- **For the writer (macOS bug):** in a camera-only recording without Mirror the picture is flipped before `coverPrivateRegions`,
+  but the boxes are not, so the covers are on the wrong side. Found by reading the code. Windows flips them.
+- **Next:** this can be released together with macOS.
+
+## 2026-12-23, GitHub issue #4: Exported MP4 is blurry, MP3 audio drops out, HEVC export fails (Windows done)
 
 The reporter answered: https://github.com/maitrungduc1410/NativeScreen/issues/4. Analysis is from macOS, by reading code. Nothing is reproduced yet, so reproduce each problem before fixing it.
 
@@ -110,7 +118,15 @@ The reporter answered: https://github.com/maitrungduc1410/NativeScreen/issues/4.
 ### CPU or GPU option
 Not planned yet. A switch does not fix the profile or the bitrate. If software turns out clearly better on old GPUs, prefer choosing it automatically; report the numbers and let the user decide on a setting.
 
-## 2026-12-23, ADR-126: The background audio slider shows the real volume (macOS done, Windows to port)
+### Verifier (Windows)
+- **Result:** PASS. All three causes were found and fixed: MP3 (`spec/06` ADR-128), HEVC, encoder settings and cropped recordings (ADR-129).
+- **Bigger than reported:** on a Radeon Pro 5500M every HEVC export with the old settings was a corrupt picture, without an error.
+- **Measured:** 21 s at 2160p30, Studio: HEVC 8.5 MB, H.264 16.9 MB, SSIM between them 0.999. HEVC with an average bitrate at 1080p 0.990.
+- **CPU or GPU option:** not needed by these numbers; the software encoder was not better.
+- **Not checked:** the reporter's GT 730. Ask them to try the next version. The disabled HEVC buttons were not looked at, the refusal through MCP was.
+- **Next (both platforms):** decide whether enlarging a 1080p recording to 2160p should use a sharper filter.
+
+## 2026-12-23, ADR-126: The background audio slider shows the real volume (macOS done, Windows done)
 
 ### Writer (macOS)
 - **Scope:** the mix plays background audio at `min(1, volume * masterVolume * 2.5)`, so the slider did nothing above 40%. It now edits `BackgroundMusicConfig.level` (`min(1, volume * 2.5)`, written back as `level / 2.5`), range 0 to 1, Reset at 0.2. The stored `volume`, its default 0.08 and the mix are unchanged, so there is no migration. The MCP `background_music` note and the project schema explain the factor.
@@ -118,7 +134,10 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 - **Checked:** `volume` 0.8 opens at 100% and stays 0.8 until the slider moves; Reset stores 0.08; a drag to about 74% stores 0.297.
 - **Windows, please port (the next release waits for this):** `InspectorPanel.cs` line 1381: show `Math.Min(1, Volume * 2.5)`, write `value / 2.5`, default 0.2. Do not change `AudioMix.MusicGain`, the stored default or the preview factor in `EditorTools.cs` line 838. If `McpToolbox.cs` has its own `background_music` note, add the same sentence. Test: 0.8 shows 1 and is not rewritten on open, 0.2 writes 0.08, 1 writes 0.4.
 
-## 2026-12-20, ADR-125: Annotation animation lengths, slide direction, easing, typewriter by word, Highlight (macOS done, Windows to port)
+### Verifier (Windows)
+- **Result:** PASS by tests: 0.8 shows 1 and is not rewritten, 0.2 writes 0.08, 1 writes 0.4. The `background_music` note says the same.
+
+## 2026-12-20, ADR-125: Annotation animation lengths, slide direction, easing, typewriter by word, Highlight (macOS done, Windows done)
 
 ### Writer (macOS)
 - **Scope:** `Models/Annotation.swift` adds `AnnotationDirection`, `AnnotationEasing`, `AnnotationTypewriterUnit`, the item fields `exitMs` (optional), `enterFrom`, `exitTo`, `easing`, `typewriterUnit`, `resolvedExitMs` and `visibleCharacterCount(reveal:)`, and rewrites `animationState` (same frames when `exitMs` is absent and `easing` is `standard`). `AnnotationStyle` carries the new fields as optionals. `Engine/AnnotationRenderer.swift` draws a rectangle with `highlighter` as a flat band at alpha 0.42 (no outline, no shadow), cached at full progress, and sweeps it with a rotated `CISourceInCompositing` mask; text uses `visibleCharacterCount`. `ProjectSession+Annotations.swift` adds `addHighlightAtPlayhead()` (rectangle, `#FFD60A`, `cornerRatio` 0.004, one text line tall, draw in 450 ms, fade out). Editor: Highlight in the Add annotation list and `Add highlight` in the command menu; inspector rows From/Toward (slide), Type by, Separate lengths, Easing, and a Highlighter switch on rectangles that hides Thickness and Fill. MCP: enum values listed in `list_options`; `MCPTools.json` describes the highlight. 14 new strings in 15 languages (`Linear`, `Ease out`, `Overshoot`, `Letters`, `Words`, `From`, `Toward`, `Type by`, `Appear length (ms)`, `Disappear length (ms)`, `Separate lengths`, `Easing`, `Marks a line of text`, `Add highlight`). Spec: `spec/02` annotation fields, `spec/07` Pass 3B (Highlight, Animations), `spec/06` ADR-125, `spec/05`.
@@ -127,7 +146,11 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 - **Windows, please port:** (1) `AnnotationItem.cs`: the five fields, lenient enum reads (an unknown value is the default), and `AnimationState` exactly as `spec/07` Pass 3B describes (enter `AnimationMs`, exit `ExitMs ?? AnimationMs`, both times `min(1, duration / (enter + exit))`; `Standard` keeps today's curves; other easings replace every curve; slide offset toward `EnterFrom`/`ExitTo`). (2) `VisibleCharacterCount(reveal)` and use it at `FrameCompositor.Annotations.cs` line 87. (3) Highlight band in `LineSprite`: fill only at alpha 0.42, cache the full band, and cut the sweep in the sprite's local space (UV or scissor before rotation), never re-rasterize per frame. (4) `InspectorPanel.Annotations.cs` around line 248: the new rows, and the Highlighter switch for rectangles. (5) Add annotation flyout and command palette: Highlight. (6) `AnnotationStyle`: the optional fields.
 - **Risks / unsure:** with `overshoot` the pop scale passes 1 briefly on the way out too (mirrored), which is intended. Easing curves must match to the digit for parity (`overshoot` is easeOutBack with c1 = 1.70158).
 
-## 2026-12-18, ADR-124: Editor stalls, pasted tracks in view, crop handles, recording folder names, Hide Desktop Icons (macOS done, Windows to check)
+### Verifier (Windows)
+- **Result:** PASS by model, MCP and rendering tests, for all six points.
+- **Not checked by hand:** the new inspector rows, the Highlighter switch and the Highlight entries in the menus.
+
+## 2026-12-18, ADR-124: Editor stalls, pasted tracks in view, crop handles, recording folder names, Hide Desktop Icons (macOS done, Windows done, not checked by hand)
 
 ### Writer (macOS)
 - **Scope:** `CursorPathPlanner.plan` caches its last 4 plans by input, so cursor edits that do not change the path (Hide cursor, Hide when idle, rotation, tilt) and undo/redo no longer re-plan. Sensitive data and face scans run Vision off the main thread. The timeline scrolls a pasted segment's new track into view. Background audio genre follows the selected track after undo/redo. Delete Mask Region is 36 pt like the other buttons. Crop window: only the header moves the window, handles have a 24 pt grab area. A recording named after its app moves its folder to that name. Hide Desktop Icons now excludes the Finder's desktop icon windows from the capture.
@@ -135,7 +158,11 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 - **Checked (Release, 15 s recording):** Hide cursor 3 to 20 ms (was 55 to 78), a path-changing setting about 60 ms. Sensitive data scan found 4 masks while the main thread never stalled more than 31 ms. Paste onto a 12th mask track scrolled to it. Lo-Fi, Commercial, back to Lo-Fi, undo: Commercial and its track selected again. Top and corner crop handles resize, the header still drags the window. Not checked with a real recording: the folder rename and Hide Desktop Icons (the test build has no screen recording permission).
 - **Windows, please check:** (1) `RecordingPackage.cs` line 60 names a window recording after its app while the folder stays `Recording <date>`: rename the package to `ProjectStore.RenamedPackagePath` when the recording finishes, like macOS. (2) Does Hide desktop icons actually hide them in a screen recording? (3) Toggle Hide cursor or a cursor rotation setting on a long recording, and run Hide sensitive data: does the editor stall? (4) Paste a segment that needs a new track when the timeline is scrolled: does the new track come into view? (5) Background audio: pick a Commercial track, switch the genre to Lo-Fi and pick one, undo: is the Commercial track shown as selected?
 
-## 2026-12-18, ADR-123: Pasted masks take a free track, missing recent projects leave the list, Inset is Border (macOS done, Windows to check)
+### Verifier (Windows)
+- **Result:** fixed: (1) the folder is renamed, (3) the plan is kept while the path is the same, (4) the timeline scrolls to the new row, (5) the genre follows undo.
+- **Not checked by hand:** all of these in the app, and (2) whether Hide desktop icons hides them in a real recording.
+
+## 2026-12-18, ADR-123: Pasted masks take a free track, missing recent projects leave the list, Inset is Border (macOS done, Windows done, not checked by hand)
 
 ### Writer (macOS)
 - **Scope:** `pasteFromClipboard` puts a pasted mask on the first mask track where it overlaps nothing (or a new track) through the new `insertMaskOnFreeTrack`, which add-mask now uses too, and shifts its keyframes to the paste time. `openRecentProject` is used by every recent-projects list: a missing package shows "Project not found" and is removed from the list. Two new strings in 15 languages.
@@ -144,13 +171,21 @@ Not planned yet. A switch does not fix the profile or the bitrate. If software t
 - **Renamed:** the `Inset` switch (Background tab) is now `Border`, description "Add a thin border around the screen." Both keys are in the catalog in 15 languages. Windows: switch `InspectorPanel.cs` line 301 to the new keys, then delete the old keys `Inset` and `Add inset around the screen.` from the catalog (nothing on macOS uses them). The project field is still `frameStyle.inset`.
 - **Windows, please check:** (1) copy a short mask, put the playhead over another mask on the first track and paste: does it land on top of it, and do its keyframes follow it? (2) open a recent project (start window, tray menu, File menu) whose folder was deleted while the app runs: is there a message, and does it leave the list?
 
-## 2026-12-17, ADR-122: Editor keys belong to their own window, segment edge hover, Hide cursor animation (macOS done, Windows to check)
+### Verifier (Windows)
+- **Result:** both happened on Windows too and are fixed; pasting has tests.
+- **Not checked by hand:** the message for a missing project.
+
+## 2026-12-17, ADR-122: Editor keys belong to their own window, segment edge hover, Hide cursor animation (macOS done, Windows partly checked)
 
 ### Writer (macOS)
 - **Scope:** `ProjectEditorWindowView` key monitors now only handle keys typed in their own editor window (or its sheets), and during an export let window shortcuts through (⌘\`, ⌘W, ⌘M, ⌘H, ⌘Q, ⌘,). Undo and Redo are disabled in the menu during an export. Segment edge hover in `MultiTrackTimelineView` uses the same coordinate space as drags, which fixes the trailing resize cursor. In the Cursor inspector, `Hide cursor` stays in place and the other settings fade out and back in.
 - **Built on macOS:** `NativeScreen` (Debug) and `NativeScreen AppStore`.
 - **Checked:** two editors, one exporting: ⌘\` switched to the other and Space played it. Zoom segment near the start: edge hover at both ends. Hide cursor folds and unfolds.
 - **Windows, please check:** (1) with two editors open and one exporting, can you switch to the other (Alt+Tab, Ctrl+Tab or clicking it) and does a key typed there only act on that editor? (2) hover the trailing edge of a zoom segment that starts near 0 s: does the resize cursor show? (3) toggling Hide cursor: match the fade if the panel jumps. The faint line around the screen that users notice is the Inset (white, 18 to 22%, 1.5 px, on by default); nothing changed there.
+
+### Verifier (Windows)
+- **Result:** partly checked. While one editor exports, edits and undo in it are refused and work in the other (through MCP).
+- **Not checked by hand:** keys with two windows, the resize cursor at the end of a zoom near 0 s, the Hide cursor panel.
 
 ## 2026-12-16, ADR-121: The MCP bridge opens the app only for a tool call (Windows done, macOS done)
 

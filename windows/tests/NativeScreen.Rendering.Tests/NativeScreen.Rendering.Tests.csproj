@@ -14,6 +14,9 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Fixtures\*.mp3" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\NativeScreen.Core\NativeScreen.Core.csproj" />
     <ProjectReference Include="..\..\src\NativeScreen.Rendering\NativeScreen.Rendering.csproj" />
     <ProjectReference Include="..\..\src\NativeScreen.Media\NativeScreen.Media.csproj" />

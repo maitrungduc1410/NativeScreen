@@ -93,7 +93,7 @@ public sealed partial class EditorSession
     // MARK: Adding
 
     /// <summary>A new item placed in the middle of what is visible at its start, pointing at the first click near it.</summary>
-    public AnnotationItem NewAnnotation(AnnotationKind kind, double sourceStartMs, double sourceEndMs)
+    public AnnotationItem NewAnnotation(AnnotationKind kind, double sourceStartMs, double sourceEndMs, bool highlight = false)
     {
         const double width = 1000;
         var height = width / Math.Max(0.1, OutputCanvasAspect);
@@ -160,12 +160,21 @@ public sealed partial class EditorSession
             case AnnotationKind.Ellipse:
             {
                 var (cx, cy) = ClickFraction();
-                var a = Source(cx - 0.12, cy - 0.08);
-                var b = Source(cx + 0.12, cy + 0.08);
+                // A highlight is a band about one line of text tall.
+                var halfHeight = highlight ? 0.025 : 0.08;
+                var a = Source(cx - 0.12, cy - halfHeight);
+                var b = Source(cx + 0.12, cy + halfHeight);
                 item.Position01 = new Point01((a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5);
                 item.Size01 = new Size01(AnnotationItem.ClampedSize(Math.Abs(b.X - a.X)), AnnotationItem.ClampedSize(Math.Abs(b.Y - a.Y)));
                 item.Enter = AnnotationAnimation.Draw;
-                item.AnimationMs = 400;
+                item.AnimationMs = highlight ? 450 : 400;
+                if (highlight)
+                {
+                    item.Highlighter = true;
+                    item.Color = AnnotationItem.DefaultHighlightColor;
+                    item.CornerRatio = AnnotationItem.HighlightCornerRatio;
+                }
+
                 break;
             }
 
@@ -207,6 +216,7 @@ public sealed partial class EditorSession
             }
         });
         SelectAnnotation(item.Id);
+        RevealSelectionRequested?.Invoke();
     }
 
     public void AddAnnotationAtPlayhead(AnnotationKind kind)
@@ -214,6 +224,15 @@ public sealed partial class EditorSession
         if (PlayheadRange() is { } range)
         {
             InsertAnnotation(NewAnnotation(kind, range.Start, range.End));
+        }
+    }
+
+    /// <summary>A see-through marker band (a rectangle with `Highlighter` on) that sweeps on from the left.</summary>
+    public void AddHighlightAtPlayhead()
+    {
+        if (PlayheadRange() is { } range)
+        {
+            InsertAnnotation(NewAnnotation(AnnotationKind.Rectangle, range.Start, range.End, highlight: true));
         }
     }
 

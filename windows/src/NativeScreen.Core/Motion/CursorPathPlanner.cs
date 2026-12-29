@@ -50,9 +50,45 @@ internal static class CursorPathPlanner
 
     internal readonly record struct Knot(double T, double Lead);
 
-    public static PlannedCursorPath Plan(IReadOnlyList<PathPoint> points, IReadOnlyList<SyncPoint> syncPoints, SpringConfig spring, double durationMs, Settings? settings = null)
+    private const int KeptPlans = 4;
+    private static readonly List<(PathPoint[] Points, SyncPoint[] Sync, (double Stiffness, double Damping, double Mass, double DurationMs) Values, PlannedCursorPath Plan)> Plans = [];
+
+    /// <summary>
+    /// The plan for these inputs, from the last few made when all of them are the same: hiding or turning the cursor solves the
+    /// trajectory again without moving the path (spec/06 ADR-124).
+    /// </summary>
+    public static PlannedCursorPath Plan(IReadOnlyList<PathPoint> points, IReadOnlyList<SyncPoint> syncPoints, SpringConfig spring, double durationMs)
     {
-        settings ??= Settings.Standard;
+        var values = (spring.Stiffness, spring.Damping, spring.Mass, durationMs);
+        PathPoint[] path = [.. points];
+        SyncPoint[] sync = [.. syncPoints];
+        lock (Plans)
+        {
+            var index = Plans.FindIndex(item => item.Values == values && item.Points.AsSpan().SequenceEqual(path) && item.Sync.AsSpan().SequenceEqual(sync));
+            if (index >= 0)
+            {
+                var known = Plans[index];
+                Plans.RemoveAt(index);
+                Plans.Add(known);
+                return known.Plan;
+            }
+        }
+
+        var plan = Plan(path, sync, spring, durationMs, Settings.Standard);
+        lock (Plans)
+        {
+            Plans.Add((path, sync, values, plan));
+            if (Plans.Count > KeptPlans)
+            {
+                Plans.RemoveAt(0);
+            }
+        }
+
+        return plan;
+    }
+
+    public static PlannedCursorPath Plan(IReadOnlyList<PathPoint> points, IReadOnlyList<SyncPoint> syncPoints, SpringConfig spring, double durationMs, Settings settings)
+    {
         var path = new Path(points);
         var simulation = new Simulation(path, spring);
         var start = Math.Min(0, path.StartMs);

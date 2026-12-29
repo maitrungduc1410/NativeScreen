@@ -77,6 +77,62 @@ public sealed class AnnotationModelTests
     }
 
     [Fact]
+    public void SeparateLengthsEasingAndDirectionsMatchTheSwiftCurves()
+    {
+        // One length: each is capped at half the item, as before.
+        var item = new AnnotationItem { SourceStartMs = 0, SourceEndMs = 400, AnimationMs = 1000 };
+        Assert.Equal(1, item.AnimationState(200).Opacity, 9);
+        Assert.Equal(0.5, item.AnimationState(100).Opacity, 9);
+
+        // Two lengths longer than the item shrink in proportion: 600 and 200 in 400 ms are 300 and 100.
+        item.AnimationMs = 600;
+        item.ExitMs = 200;
+        Assert.Equal(0.5, item.AnimationState(150).Opacity, 9);
+        Assert.Equal(0.5, item.AnimationState(350).Opacity, 9);
+
+        item = new AnnotationItem { SourceStartMs = 0, SourceEndMs = 2000, AnimationMs = 400, Enter = AnnotationAnimation.Slide, Exit = AnnotationAnimation.Slide, EnterFrom = AnnotationDirection.Bottom, ExitTo = AnnotationDirection.Top, Easing = AnnotationEasing.Linear };
+        var entering = item.AnimationState(100);
+        Assert.Equal((0, 0.045), (Math.Round(entering.OffsetX, 9), Math.Round(entering.OffsetY, 9)));
+        Assert.Equal(0.25, entering.Opacity, 9);
+        Assert.Equal(-0.045, item.AnimationState(1900).OffsetY, 9);
+
+        // Overshoot passes 1 in motion, never in opacity.
+        item.Enter = AnnotationAnimation.Pop;
+        item.Easing = AnnotationEasing.Overshoot;
+        var peak = item.AnimationState(280);
+        Assert.Equal(0.6 + 0.4 * (1 + 2.70158 * Math.Pow(-0.3, 3) + 1.70158 * 0.09), peak.Scale, 9);
+        Assert.Equal(1, peak.Opacity, 9);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0.2, 5)]
+    [InlineData(0.34, 11)]
+    [InlineData(0.6, 13)]
+    [InlineData(0.9, 17)]
+    [InlineData(1, null)]
+    public void ATypewriterByWordShowsWholeWords(double reveal, int? expected)
+    {
+        var item = new AnnotationItem { Text = "Click  Save 👍🏽 now", TypewriterUnit = AnnotationTypewriterUnit.Word };
+        // The words end after 5, 11, 13 (one character, though four UTF-16 units) and 17.
+        Assert.Equal(expected, item.VisibleCharacterCount(reveal));
+    }
+
+    [Fact]
+    public void LaterAnimationValuesReadAsTheDefaults()
+    {
+        var item = ProjectJson.Deserialize<AnnotationItem>("""{ "sourceStartMs": 0, "sourceEndMs": 900, "exitMs": 9000, "enterFrom": "spiral", "exitTo": "spiral", "easing": { "x": 1 }, "typewriterUnit": null }""");
+        Assert.Equal((AnnotationDirection.Left, AnnotationDirection.Right, AnnotationEasing.Standard, AnnotationTypewriterUnit.Character), (item.EnterFrom, item.ExitTo, item.Easing, item.TypewriterUnit));
+        Assert.Equal(AnnotationItem.AnimationMax, item.ExitMs);
+        item.Easing = AnnotationEasing.EaseOut;
+        item.ExitTo = AnnotationDirection.Top;
+        item.ExitMs = null;
+        var written = ProjectJson.Serialize(item);
+        Assert.DoesNotContain("exitMs", written);
+        Assert.Equal((AnnotationEasing.EaseOut, AnnotationDirection.Top), (ProjectJson.Deserialize<AnnotationItem>(written).Easing, ProjectJson.Deserialize<AnnotationItem>(written).ExitTo));
+    }
+
+    [Fact]
     public void DeviceRecordingsOpenAsDisplayAndCameraOnlyLoads()
     {
         var device = ProjectJson.Deserialize<CaptureTargetMetadata>("""{ "mode": "device" }""");

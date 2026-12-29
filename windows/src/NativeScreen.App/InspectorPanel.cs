@@ -298,7 +298,7 @@ internal sealed partial class InspectorPanel
         AddDivider();
         Add(Slider("Padding", () => Doc.Canvas.PaddingRatio, (d, v) => d.Canvas.PaddingRatio = v, 0, 0.30, 0.10));
         Add(Slider("Screen rounded corners", () => Doc.FrameStyle.BorderRadius, (d, v) => d.FrameStyle.BorderRadius = v, 0, 44, 16));
-        Add(Toggle("Inset", "Add inset around the screen.", () => Doc.FrameStyle.Inset.Enabled, (d, v) => d.FrameStyle.Inset.Enabled = v));
+        Add(Toggle("Border", "Add a thin border around the screen.", () => Doc.FrameStyle.Inset.Enabled, (d, v) => d.FrameStyle.Inset.Enabled = v));
         AddDivider();
         Add(Slider("Shadow", () => Doc.FrameStyle.Shadow.Intensity, (d, v) => d.FrameStyle.Shadow.Intensity = v, 0, 0.85, 0.42));
         Add(Options(
@@ -321,12 +321,47 @@ internal sealed partial class InspectorPanel
                 }
             };
             Add(Labeled("Custom phrases", 8, phrases));
+            textScanBar = PrivateScanStatus("Scanning recording for sensitive data on device...", tools.Privacy.TextProgress);
         }
 
         Add(ToolToggle("Hide faces", "Detect faces in the recording on device and blur them.", Doc.Background.HideFaces, tools.SetHideFaces));
+        if (Doc.Background.HideFaces)
+        {
+            privateFaceBar = PrivateScanStatus("Detecting faces in recording on device...", tools.Privacy.FaceProgress);
+        }
+
         if (tools.Status is { } status)
         {
             Add(Note(status));
+        }
+    }
+
+    private ProgressBar? textScanBar;
+    private ProgressBar? privateFaceBar;
+
+    private ProgressBar? PrivateScanStatus(string text, double? progress)
+    {
+        if (progress is not { } value)
+        {
+            return null;
+        }
+
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = value };
+        Add(Stack(6, Note(text), bar));
+        return bar;
+    }
+
+    // In place, like the face scan of the camera.
+    public void ShowPrivateScanProgress()
+    {
+        if (textScanBar is not null && tools.Privacy.TextProgress is { } text)
+        {
+            textScanBar.Value = text;
+        }
+
+        if (privateFaceBar is not null && tools.Privacy.FaceProgress is { } faces)
+        {
+            privateFaceBar.Value = faces;
         }
     }
 
@@ -1338,7 +1373,10 @@ internal sealed partial class InspectorPanel
         Add(Toggle("Show hidden words", "Keep words hidden from captions visible here so they can be restored.", () => Doc.Captions.ShowHiddenWordsInTranscript, (d, v) => d.Captions.ShowHiddenWordsInTranscript = v));
     }
 
+    // Only a filter on the list. It follows the project's track when that changes, so an undo to a track of another genre
+    // still shows it as selected (spec/06 ADR-124).
     private string audioGenre = "Lo-Fi";
+    private string? genreFollowedTrack;
 
     private void Audio()
     {
@@ -1358,12 +1396,22 @@ internal sealed partial class InspectorPanel
         Add(Slider("System audio volume", () => Doc.Audio.SystemAudioVolume, (d, v) => d.Audio.SystemAudioVolume = v, 0, 1, 1));
         AddDivider();
         Add(Text("Background audio", 12.5, "Ink45", true));
+        var musicPath = Doc.Audio.BackgroundMusic.RelativePath;
+        if (musicPath != genreFollowedTrack)
+        {
+            genreFollowedTrack = musicPath;
+            if (musicPath is not null && !BuiltInBackgroundMusic.Tracks(audioGenre).Contains(musicPath)
+                && Array.Find(BuiltInBackgroundMusic.Genres, genre => BuiltInBackgroundMusic.Tracks(genre).Contains(musicPath)) is { } listed)
+            {
+                audioGenre = listed;
+            }
+        }
+
         Add(Options(BuiltInBackgroundMusic.Genres.Select<string, (string, bool, Action?)>(genre => (genre, audioGenre == genre, () =>
         {
             audioGenre = genre;
             Rebuild();
         })).ToArray()));
-        var musicPath = Doc.Audio.BackgroundMusic.RelativePath;
         Add(Options(BuiltInBackgroundMusic.Tracks(audioGenre).Select<string, (string, bool, Action?)>(track => (tools.LoadingTrack == track ? track + "..." : track, musicPath == track, () => tools.SelectBuiltInTrack(track))).ToArray()));
         if (musicPath is not null && tools.LoadingTrack is null)
         {
@@ -1378,7 +1426,7 @@ internal sealed partial class InspectorPanel
         else
         {
             Add(Toggle("Mute background audio", null, () => Doc.Audio.BackgroundMusic.Muted, (d, v) => d.Audio.BackgroundMusic.Muted = v));
-            Add(Slider("Background audio volume", () => Doc.Audio.BackgroundMusic.Volume, (d, v) => d.Audio.BackgroundMusic.Volume = v, 0, 1, 0.08));
+            Add(Slider("Background audio volume", () => Doc.Audio.BackgroundMusic.Level, (d, v) => d.Audio.BackgroundMusic.Level = v, 0, 1, 0.2));
             Add(Action("Remove background audio", () => Edit(d => d.Audio.BackgroundMusic.RelativePath = null)));
         }
 

@@ -1064,7 +1064,7 @@ public sealed partial class RecordingHudWindow : Window
                 foreach (var path in AppSettings.Shared.RecentProjects.Take(8))
                 {
                     var recent = path;
-                    menu.Items.Add(MenuItem(Path.GetFileNameWithoutExtension(path), () => _ = Projects.Open(recent, null)));
+                    menu.Items.Add(MenuItem(Path.GetFileNameWithoutExtension(path), () => _ = Projects.OpenRecent(recent, null)));
                 }
             }
 
@@ -1614,8 +1614,18 @@ public sealed partial class RecordingHudWindow : Window
         var cameraOnly = chosen.Mode == CaptureTargetMode.Camera;
         var metadata = cameraOnly && cameraFormat is { } format ? CameraOnlyMetadata(format) : chosen.Metadata();
         CloseCameraStage();
-        await Task.Run(() => RecordingPackage.Finish(directory, metadata, stats.DurationMs, stats.HasWebcam, stats.HasMicrophone, stats.HasSystemAudio, autoCreateZooms: AppSettings.Shared.AutoCreateZooms && !cameraOnly, DateTimeOffset.UtcNow, cameraOnly));
+        var document = await Task.Run(() => RecordingPackage.Finish(directory, metadata, stats.DurationMs, stats.HasWebcam, stats.HasMicrophone, stats.HasSystemAudio, autoCreateZooms: AppSettings.Shared.AutoCreateZooms && !cameraOnly, DateTimeOffset.UtcNow, cameraOnly));
         await Task.Run(() => ApplyDefaultPreset(directory, cameraOnly));
+
+        // A window recording is named after its app; its folder follows, like a rename (spec/06 ADR-99, ADR-124). A folder that
+        // cannot move keeps its date name.
+        if (ProjectStore.RenamedPackagePath(directory, document.Name) is { } named
+            && !string.Equals(named, directory, StringComparison.Ordinal)
+            && await Task.Run(() => EditorWindow.MovePackage(directory, named)))
+        {
+            directory = named;
+        }
+
         CrashLog.Note("recording package finished");
         busy = false;
         ShowIdle();

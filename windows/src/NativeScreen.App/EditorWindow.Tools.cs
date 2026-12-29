@@ -96,7 +96,7 @@ public sealed partial class EditorWindow
         }
 
         // Closing would cancel these; the folder keeps its name until the next rename.
-        if (session.IsExportRunning || session.IsRecordingVoiceover || tools.IsTranscribing || tools.IsScanningSensitive || tools.IsScanningFaces)
+        if (session.IsExportRunning || session.IsRecordingVoiceover || tools.IsTranscribing || tools.Privacy.TextProgress is not null || tools.Privacy.FaceProgress is not null)
         {
             ShowToast("Renamed. The folder keeps its old name while work on the project is running.");
             return this;
@@ -164,7 +164,7 @@ public sealed partial class EditorWindow
     private static extern uint GetLongPathNameW(string shortPath, char[] longPath, uint bufferLength);
 
     /// <summary>Moves the package folder, waiting a little for readers that are still letting go of its files.</summary>
-    private static bool MovePackage(string from, string to)
+    internal static bool MovePackage(string from, string to)
     {
         for (var attempt = 0; attempt < 20; attempt++)
         {
@@ -479,7 +479,8 @@ public sealed partial class EditorWindow
             ExportPersonMasks.TryCreate,
             source.Project?.IsCameraOnly == true,
             session.PointSize,
-            tools.WaitForHoverChanges());
+            tools.WaitForHoverChanges(),
+            tools.Privacy.Wait());
     }
 
     // MARK: Crop
@@ -951,6 +952,29 @@ internal static class Projects
         {
             await ImportVideo(file.Path, xamlRoot);
         }
+    }
+
+    /// <summary>
+    /// Opens a project picked from a recent-projects list. When its folder is gone, says so and drops it from the list
+    /// (spec/06 ADR-123). A drive that is not there keeps its projects listed: they come back with it.
+    /// </summary>
+    public static async Task OpenRecent(string path, XamlRoot? xamlRoot)
+    {
+        if (await Task.Run(() => Directory.Exists(path)))
+        {
+            await Open(path, xamlRoot);
+            return;
+        }
+
+        if (await Task.Run(() => Directory.Exists(Path.GetPathRoot(path))))
+        {
+            AppSettings.Shared.RecentProjects.RemoveAll(item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));
+            AppSettings.Shared.Save();
+            await ShowError(xamlRoot, Loc.T("Project not found"), Loc.F("The project “%@” may have been moved, renamed or deleted. It was removed from recent projects.", Path.GetFileNameWithoutExtension(path)));
+            return;
+        }
+
+        await Open(path, xamlRoot);
     }
 
     public static async Task Open(string path, XamlRoot? xamlRoot, string afterOpening = "project")

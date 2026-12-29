@@ -246,6 +246,12 @@ public sealed partial class EditorWindow
             Add("Masks", "Remove mask", "", () => session.DeleteMask(maskId), "Delete", true);
         }
 
+        Add("Annotations", "Add text", "\uE8D2", () => _ = AddAnnotation(AnnotationKind.Text));
+        Add("Annotations", "Add arrow", "\uE8AD", () => _ = AddAnnotation(AnnotationKind.Arrow));
+        Add("Annotations", "Add rectangle", "\uE739", () => _ = AddAnnotation(AnnotationKind.Rectangle));
+        Add("Annotations", "Add highlight", "\uE7E6", AddHighlight);
+        Add("Annotations", "Add ellipse", "\uEA3A", () => _ = AddAnnotation(AnnotationKind.Ellipse));
+        Add("Annotations", "Add step", "\uE8EF", () => _ = AddAnnotation(AnnotationKind.Step));
         if (timeline.MaskTracks.Count > 0)
         {
             Add("Masks", "Disable all masks", "", () => session.Mutate(edit =>

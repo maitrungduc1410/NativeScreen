@@ -96,8 +96,6 @@ internal sealed class EditorTools(Window window, EditorSession session, EditorSo
     }
     public string? Status { get; private set; }
     public bool IsTranscribing { get; private set; }
-    public bool IsScanningSensitive { get; private set; }
-    public bool IsScanningFaces { get; private set; }
     public XamlRoot? XamlRoot { get; set; }
 
     // MARK: Camera effects
@@ -987,106 +985,23 @@ internal sealed class EditorTools(Window window, EditorSession session, EditorSo
         });
     }
 
-    public void SetHideSensitive(bool enabled)
-    {
-        session.Mutate(document =>
-        {
-            document.Background.HideSensitiveData = enabled;
-            if (!enabled)
-            {
-                AutoMaskBuilder.Replace(document, item => item.IsAutoSensitiveMask, []);
-            }
-        });
-        if (enabled)
-        {
-            _ = ScanSensitive();
-        }
-    }
+    // MARK: Private regions
+
+    public PrivateCovers Privacy { get; } = new(
+        session,
+        source.PackagePath is { } folder && source.Project?.Metadata.Tracks.DisplayVideo is { } display ? Path.Combine(folder, "recording", display) : null,
+        source.PackagePath is { } package ? Path.Combine(package, "assets", "private-regions.json") : null,
+        toast);
+
+    public void SetHideSensitive(bool enabled) => session.Mutate(document => document.Background.HideSensitiveData = enabled);
 
     public void SetSensitivePhrases(string text)
     {
         var phrases = text.Split(',').Select(item => item.Trim()).Where(item => item.Length > 0).ToList();
         session.Mutate(document => document.Background.SensitiveDataCustomPhrases = phrases);
-        if (session.Document.Background.HideSensitiveData)
-        {
-            _ = ScanSensitive();
-        }
     }
 
-    private async Task ScanSensitive()
-    {
-        if (IsScanningSensitive || VideoPath is not { } path)
-        {
-            return;
-        }
-
-        IsScanningSensitive = true;
-        Report("Scanning recording for sensitive data on device...");
-        try
-        {
-            var phrases = session.Document.Background.SensitiveDataCustomPhrases;
-            var found = await OnDeviceMaskScanner.DetectSensitiveAsync(path, session.SourceDurationMs, phrases, null, CancellationToken.None);
-            if (found is null)
-            {
-                toast("Windows has no text recognition language installed");
-            }
-            else if (session.Document.Background.HideSensitiveData)
-            {
-                session.Mutate(document => AutoMaskBuilder.Replace(document, item => item.IsAutoSensitiveMask, found));
-                toast(found.Count switch { 0 => "No sensitive data found", 1 => "Hid 1 sensitive area", _ => Loc.F("Hid %lld sensitive areas", found.Count) });
-            }
-        }
-        catch (Exception exception) when (exception is IOException or SharpGen.Runtime.SharpGenException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
-        {
-            toast(Loc.F("Scan failed: %@", exception.Message));
-        }
-
-        IsScanningSensitive = false;
-        Report(null);
-    }
-
-    public void SetHideFaces(bool enabled)
-    {
-        session.Mutate(document =>
-        {
-            document.Background.HideFaces = enabled;
-            if (!enabled)
-            {
-                AutoMaskBuilder.Replace(document, item => item.IsAutoFaceMask, []);
-            }
-        });
-        if (enabled)
-        {
-            _ = ScanFaces();
-        }
-    }
-
-    private async Task ScanFaces()
-    {
-        if (IsScanningFaces || VideoPath is not { } path)
-        {
-            return;
-        }
-
-        IsScanningFaces = true;
-        Report("Detecting faces in recording on device...");
-        try
-        {
-            var found = await OnDeviceMaskScanner.DetectFacesAsync(path, session.SourceDurationMs, null, CancellationToken.None);
-            if (session.Document.Background.HideFaces)
-            {
-                session.Mutate(document => AutoMaskBuilder.Replace(document, item => item.IsAutoFaceMask, found));
-                toast(found.Count switch { 0 => "No faces found", 1 => "Hid 1 face", _ => Loc.F("Hid %lld faces", found.Count) });
-            }
-        }
-        catch (Exception exception) when (exception is IOException or SharpGen.Runtime.SharpGenException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
-        {
-            toast(Loc.F("Scan failed: %@", exception.Message));
-        }
-
-        IsScanningFaces = false;
-        Report(null);
-    }
+    public void SetHideFaces(bool enabled) => session.Mutate(document => document.Background.HideFaces = enabled);
 
     // MARK: Transcript
 

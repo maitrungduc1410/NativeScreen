@@ -63,38 +63,54 @@ public sealed class IntelligenceAndAssetsTests : IDisposable
     public async Task OcrFindsAnEmailWhereItIsDrawn()
     {
         var path = ClipWithCaption("write to someone@example.com today");
-        var masks = await OnDeviceMaskScanner.DetectSensitiveAsync(path, 3000, [], null, CancellationToken.None);
-        if (masks is null)
+        var regions = await PrivateScanner.TextAsync(path, [], null, CancellationToken.None);
+        if (regions is null)
         {
             return; // This Windows has no OCR language.
         }
 
-        var mask = Assert.Single(masks);
-        var rect = mask.Keyframes[0].Rect01;
-        Assert.True(mask.IsAutoSensitiveMask);
-        Assert.InRange(rect.Center.Y, 0.7, 0.98);
-        Assert.InRange(rect.Width, 0.1, 0.6);
+        Assert.Single(regions);
+        var box = Assert.Single(new PrivateCover(regions, null).TextAt(1500));
+        Assert.InRange(box.MidY, 0.7, 0.98);
+        // Only the address, with a margin: the line is nearly as wide as the picture.
+        Assert.InRange(box.X, 0.15, 0.4);
+        Assert.InRange(box.Width, 0.4, 0.65);
     }
 
     [Fact]
     public async Task CustomPhrasesAreFoundAndCleanTextIsNot()
     {
         var path = ClipWithCaption("project falcon launch");
-        var phrase = await OnDeviceMaskScanner.DetectSensitiveAsync(path, 3000, ["falcon"], null, CancellationToken.None);
+        var phrase = await PrivateScanner.TextAsync(path, ["falcon"], null, CancellationToken.None);
         if (phrase is null)
         {
             return;
         }
 
         Assert.NotEmpty(phrase);
-        Assert.Empty((await OnDeviceMaskScanner.DetectSensitiveAsync(path, 3000, [], null, CancellationToken.None))!);
+        Assert.Empty((await PrivateScanner.TextAsync(path, [], null, CancellationToken.None))!);
     }
 
     [Fact]
     public async Task FaceDetectorRunsAndFindsNothingInText()
     {
         var path = ClipWithCaption("no faces in here");
-        Assert.Empty(await OnDeviceMaskScanner.DetectFacesAsync(path, 3000, null, CancellationToken.None));
+        Assert.Empty(await PrivateScanner.FacesAsync(path, null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ACancelledOrBrokenScanFindsNothingQuietly()
+    {
+        var path = ClipWithCaption("write to someone@example.com today");
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PrivateScanner.FacesAsync(path, null, cancel.Token));
+
+        // Half a file: an answer from it would leave the rest of the recording uncovered.
+        var broken = path + ".broken.mp4";
+        var bytes = File.ReadAllBytes(path);
+        File.WriteAllBytes(broken, bytes[..(bytes.Length / 2)]);
+        await Assert.ThrowsAnyAsync<Exception>(() => PrivateScanner.FacesAsync(broken, null, CancellationToken.None));
     }
 
     [Theory]

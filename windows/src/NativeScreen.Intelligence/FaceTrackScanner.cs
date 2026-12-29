@@ -56,11 +56,15 @@ internal sealed class FaceLandmarkDetector : IDisposable
     private static readonly string[] OutputNames = ["cls_8", "cls_16", "cls_32", "obj_8", "obj_16", "obj_32", "bbox_8", "bbox_16", "bbox_32", "kps_8", "kps_16", "kps_32"];
     private static readonly string ModelPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Models", "face_detection_yunet_2023mar.onnx");
 
-    private readonly InferenceSession session = OnnxSessions.Cpu(ModelPath);
+    private readonly InferenceSession session;
     private readonly DenseTensor<float> input = new([1, 3, InputSize, InputSize]);
     private readonly string inputName;
 
-    public FaceLandmarkDetector() => inputName = session.InputMetadata.Keys.First();
+    public FaceLandmarkDetector(int? threads = null)
+    {
+        session = threads is { } count ? OnnxSessions.Cpu(ModelPath, count) : OnnxSessions.Cpu(ModelPath);
+        inputName = session.InputMetadata.Keys.First();
+    }
 
     public static bool IsAvailable => File.Exists(ModelPath);
 
@@ -69,20 +73,8 @@ internal sealed class FaceLandmarkDetector : IDisposable
     /// <summary>A sample in the face-track.json layout for the largest face, or null when there is none.</summary>
     public double[]? Detect(VideoFrame frame)
     {
-        // The model takes a fixed square, so the frame is fitted to the top-left and the rest stays black.
-        var shrink = (double)InputSize / Math.Max(frame.Width, frame.Height);
-        var drawnWidth = Math.Min(InputSize, (int)Math.Round(frame.Width * shrink));
-        var drawnHeight = Math.Min(InputSize, (int)Math.Round(frame.Height * shrink));
-        FillInput(frame, drawnWidth, drawnHeight);
-        using var results = session.Run([NamedOnnxValue.CreateFromTensor(inputName, input)]);
-        var byName = results.ToDictionary(result => result.Name, result => result.AsTensor<float>());
-        var candidates = new List<Candidate>();
-        for (var level = 0; level < Strides.Length; level++)
-        {
-            Decode(byName, level, candidates);
-        }
-
-        var best = LargestAfterSuppression(candidates);
+        var (faces, drawnWidth, drawnHeight) = Run(frame, 0, 0, frame.Width, frame.Height);
+        var best = faces.MaxBy(item => item.Width * item.Height);
         if (best is null)
         {
             return null;
@@ -101,7 +93,35 @@ internal sealed class FaceLandmarkDetector : IDisposable
         ];
     }
 
-    private void FillInput(VideoFrame frame, int drawnWidth, int drawnHeight)
+    /// <summary>Every face in a part of the frame, given in pixels. The boxes are shares of the whole frame.</summary>
+    public IEnumerable<(PrivateBox Box, float Score)> DetectAll(VideoFrame frame, int left, int top, int width, int height)
+    {
+        var (faces, drawnWidth, drawnHeight) = Run(frame, left, top, width, height);
+        var (scaleX, scaleY) = ((double)width / drawnWidth, (double)height / drawnHeight);
+        return faces.Select(face => (
+            new PrivateBox((left + face.Left * scaleX) / frame.Width, (top + face.Top * scaleY) / frame.Height, face.Width * scaleX / frame.Width, face.Height * scaleY / frame.Height),
+            face.Score));
+    }
+
+    private (List<Candidate> Faces, int DrawnWidth, int DrawnHeight) Run(VideoFrame frame, int left, int top, int width, int height)
+    {
+        // The model takes a fixed square, so the picture is fitted to the top-left and the rest stays black.
+        var shrink = (double)InputSize / Math.Max(width, height);
+        var drawnWidth = Math.Clamp((int)Math.Round(width * shrink), 1, InputSize);
+        var drawnHeight = Math.Clamp((int)Math.Round(height * shrink), 1, InputSize);
+        FillInput(frame, left, top, width, height, drawnWidth, drawnHeight);
+        using var results = session.Run([NamedOnnxValue.CreateFromTensor(inputName, input)]);
+        var byName = results.ToDictionary(result => result.Name, result => result.AsTensor<float>());
+        var candidates = new List<Candidate>();
+        for (var level = 0; level < Strides.Length; level++)
+        {
+            Decode(byName, level, candidates);
+        }
+
+        return (Suppressed(candidates), drawnWidth, drawnHeight);
+    }
+
+    private void FillInput(VideoFrame frame, int left, int top, int width, int height, int drawnWidth, int drawnHeight)
     {
         var span = input.Buffer.Span;
         span.Clear();
@@ -109,10 +129,10 @@ internal sealed class FaceLandmarkDetector : IDisposable
         var chromaStart = frame.Width * frame.Height;
         for (var y = 0; y < drawnHeight; y++)
         {
-            var sourceY = Math.Min(frame.Height - 1, y * frame.Height / drawnHeight);
+            var sourceY = Math.Min(frame.Height - 1, top + y * height / drawnHeight);
             for (var x = 0; x < drawnWidth; x++)
             {
-                var sourceX = Math.Min(frame.Width - 1, x * frame.Width / drawnWidth);
+                var sourceX = Math.Min(frame.Width - 1, left + x * width / drawnWidth);
                 var chroma = chromaStart + (sourceY / 2) * frame.Width + (sourceX & ~1);
                 var (r, g, b) = Nv12Pixel.Rgb(luma[sourceY * frame.Width + sourceX], luma[chroma], luma[chroma + 1]);
                 var at = y * InputSize + x;
@@ -159,7 +179,7 @@ internal sealed class FaceLandmarkDetector : IDisposable
         }
     }
 
-    private static Candidate? LargestAfterSuppression(List<Candidate> candidates)
+    private static List<Candidate> Suppressed(List<Candidate> candidates)
     {
         candidates.Sort((a, b) => b.Score.CompareTo(a.Score));
         var kept = new List<Candidate>();
@@ -171,7 +191,7 @@ internal sealed class FaceLandmarkDetector : IDisposable
             }
         }
 
-        return kept.Count == 0 ? null : kept.MaxBy(item => item.Width * item.Height);
+        return kept;
     }
 
     private static double Overlap(Candidate a, Candidate b)

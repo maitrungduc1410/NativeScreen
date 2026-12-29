@@ -17,6 +17,9 @@ public sealed class VideoFileWriter : IDisposable
     private const uint H264BaselineProfile = 66;
     private const int MaximumVideoBacklog = 30;
 
+    /// <summary>MF_E_TOPO_CODEC_NOT_FOUND: this PC has no encoder for the codec at this size.</summary>
+    public const int CodecNotFound = unchecked((int)0xC00D5212);
+
     private readonly IMFSinkWriter writer;
     private readonly DecodeAccelerator? accelerator;
     private readonly int videoStream;
@@ -35,7 +38,7 @@ public sealed class VideoFileWriter : IDisposable
     /// </summary>
     public Action<string>? WriteFailed { get; set; }
 
-    public VideoFileWriter(string path, int width, int height, int fps, int bitrate, bool hevc, bool fragmented, AudioFormat? audio = null)
+    public VideoFileWriter(string path, int width, int height, int fps, int bitrate, bool hevc, bool fragmented, AudioFormat? audio = null, VideoEncoderTuning? tuning = null)
     {
         if (width % 2 != 0 || height % 2 != 0)
         {
@@ -46,8 +49,10 @@ public sealed class VideoFileWriter : IDisposable
         frameBytes = width * height * 3 / 2;
         MediaFoundationRuntime.EnsureStarted();
         using var attributes = MediaFactory.MFCreateAttributes(4);
-        attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, true);
-        accelerator = DecodeAccelerator.TryCreate();
+        // NS_NO_HEVC=1 plays a PC whose graphics card has no HEVC encoder.
+        var hardware = tuning?.Hardware != false && !(hevc && Environment.GetEnvironmentVariable("NS_NO_HEVC") == "1");
+        attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, hardware);
+        accelerator = hardware ? DecodeAccelerator.TryCreate() : null;
         if (accelerator is not null)
         {
             attributes.Set(SinkWriterAttributeKeys.D3DManager, accelerator.Manager);
@@ -60,8 +65,31 @@ public sealed class VideoFileWriter : IDisposable
             attributes.Set(new Guid("08B845D8-2B74-4AFE-9D53-BE16D2D5AE4F"), true);
         }
 
-        writer = MediaFactory.MFCreateSinkWriterFromURL(path, null, attributes);
+        try
+        {
+            writer = MediaFactory.MFCreateSinkWriterFromURL(path, null, attributes);
+        }
+        catch
+        {
+            accelerator?.Dispose();
+            throw;
+        }
 
+        try
+        {
+            (videoStream, audioStream) = AddStreams(width, height, fps, bitrate, hevc, fragmented, audio, tuning);
+            writer.BeginWriting();
+        }
+        catch
+        {
+            // Nobody gets this object, so nobody could close it: the file would stay open until a collection.
+            Cancel();
+            throw;
+        }
+    }
+
+    private (int Video, int Audio) AddStreams(int width, int height, int fps, int bitrate, bool hevc, bool fragmented, AudioFormat? audio, VideoEncoderTuning? tuning)
+    {
         using var output = MediaFactory.MFCreateMediaType();
         output.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
         output.Set(MediaTypeAttributeKeys.Subtype, hevc ? VideoFormats.Hevc : VideoFormats.H264);
@@ -76,9 +104,13 @@ public sealed class VideoFileWriter : IDisposable
             // No B-frames: with reordering, a clip with gaps between frames reads back with each frame at the next one's time.
             output.Set(MediaTypeAttributeKeys.Mpeg2Profile, H264BaselineProfile);
         }
+        else if (!hevc && tuning is not null)
+        {
+            output.Set(MediaTypeAttributeKeys.Mpeg2Profile, tuning.Profile);
+        }
 
         SetBt709(output);
-        videoStream = writer.AddStream(output);
+        var video = writer.AddStream(output);
 
         using var input = MediaFactory.MFCreateMediaType();
         input.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
@@ -89,7 +121,18 @@ public sealed class VideoFileWriter : IDisposable
         input.Set(MediaTypeAttributeKeys.InterlaceMode, (uint)VideoInterlaceMode.Progressive);
         input.Set(MediaTypeAttributeKeys.DefaultStride, (uint)width);
         SetBt709(input);
-        writer.SetInputMediaType(videoStream, input, null);
+        using var encoder = tuning?.CreateParameters();
+        try
+        {
+            writer.SetInputMediaType(video, input, encoder);
+        }
+        catch (SharpGen.Runtime.SharpGenException exception) when (encoder is not null && exception.HResult != CodecNotFound)
+        {
+            // An encoder that refuses the parameters still works with its own defaults.
+            writer.SetInputMediaType(video, input, null);
+        }
+
+        var sound = -1;
 
         if (audio is { } format)
         {
@@ -100,12 +143,12 @@ public sealed class VideoFileWriter : IDisposable
             aac.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)format.Channels);
             aac.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u);
             aac.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, (uint)(format.BitsPerSecond / 8));
-            audioStream = writer.AddStream(aac);
+            sound = writer.AddStream(aac);
             using var pcm = format.CreatePcmType();
-            writer.SetInputMediaType(audioStream, pcm, null);
+            writer.SetInputMediaType(sound, pcm, null);
         }
 
-        writer.BeginWriting();
+        return (video, sound);
     }
 
     /// <summary>Video samples given to the writer and not yet encoded. Null when the writer cannot say.</summary>
@@ -276,6 +319,43 @@ public sealed class VideoFileWriter : IDisposable
     }
 
     private static ulong Pack(int high, int low) => ((ulong)high << 32) | (uint)low;
+}
+
+/// <summary>
+/// What an export asks of the encoder beyond size and bitrate. The rate control is always named: left to its default, one
+/// GPU vendor's HEVC encoder writes pictures no player can decode, and its H.264 encoder takes twice the bitrate
+/// (spec/06 ADR-129). A recording passes none and keeps the encoder's defaults.
+/// </summary>
+public sealed record VideoEncoderTuning
+{
+    private const uint H264HighProfile = 100;
+    private const uint UnconstrainedVbrMode = 2;
+    private const uint QualityMode = 3;
+
+    // CODECAPI_AVEncCommonRateControlMode and CODECAPI_AVEncCommonQuality.
+    private static readonly Guid RateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
+    private static readonly Guid CommonQuality = new("fcbf57a3-7ea5-4b0c-9644-69b40c39c391");
+
+    /// <summary>H.264 profile; HEVC has only Main here.</summary>
+    public uint Profile { get; init; } = H264HighProfile;
+
+    /// <summary>1 to 100: constant quality, difficult pictures take what they need. Null: the average bitrate.</summary>
+    public uint? Quality { get; init; }
+
+    /// <summary>False uses the software encoder, to compare the two.</summary>
+    public bool Hardware { get; init; } = true;
+
+    internal IMFAttributes CreateParameters()
+    {
+        var attributes = MediaFactory.MFCreateAttributes(2);
+        attributes.Set(RateControlMode, Quality is null ? UnconstrainedVbrMode : QualityMode);
+        if (Quality is { } quality)
+        {
+            attributes.Set(CommonQuality, quality);
+        }
+
+        return attributes;
+    }
 }
 
 internal static class SinkWriterSamples

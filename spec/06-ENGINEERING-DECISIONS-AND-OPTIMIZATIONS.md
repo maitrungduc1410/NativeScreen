@@ -2258,8 +2258,11 @@ switch to the other editor until the export ended.
   nothing. Checked by deleting a project while the app ran and opening it from `File > Open recent`.
 - **The Inset switch is called Border** ("Add a thin border around the screen."). Users saw the faint line around the
   screen and did not connect it to "Inset", which is on in the default look. Only the label changed: the project field
-  is still `frameStyle.inset`. The old keys `Inset` and `Add inset around the screen.` stay in the catalog until
-  Windows uses the new ones.
+  is still `frameStyle.inset`. Both apps use the new keys; the old
+  ones are gone from the catalog.
+
+- **Windows:** `InsertMaskOnFreeTrack` in `EditorSession.Segments.cs` serves adding and pasting, and keyframes move with the
+  mask. `Projects.OpenRecent` is used by the File menu, the start window and both recording menus.
 
 ## 124. ADR-124: Editor Stalls, Pasted Tracks in View, Crop Handles, Recording Folder Names, Hide Desktop Icons
 
@@ -2293,6 +2296,10 @@ switch to the other editor until the export ended.
   belongs to another process and stays. Hide Dock Icon works as designed: it keeps the Dock icon while an editor window
   is open, because the editor needs the menu bar.
 
+- **Windows:** `CursorPathPlanner` keeps the last plan while its inputs are equal, an added or pasted segment asks the timeline
+  to scroll to its row (`RevealSelectionRequested`), and a window recording's folder is renamed after its app when the
+  recording finishes (it keeps the date name when the move fails).
+
 ## 125. ADR-125: Annotation Animation Lengths, Slide Direction, Easing, Typewriter by Word, Highlight
 
 - **Only optional fields, nothing new for old readers to fail on.** `exitMs`, `enterFrom`, `exitTo`, `easing` and
@@ -2322,6 +2329,9 @@ switch to the other editor until the export ended.
   lengths` switch that splits the slider into Appear and Disappear lengths, and an `Easing` menu. A rectangle has a
   `Highlighter` switch; with it on, Thickness and Fill are hidden.
 
+- **Windows:** the sweep of Highlight is cut in the sprite's own space in `TexturedQuad.hlsl`, so the band is rasterized once.
+  `LenientEnumConverter` reads an unknown value as the default instead of refusing the project.
+
 ## 126. ADR-126: The Background Audio Slider Shows the Real Volume
 
 - **Problem.** Playback and export use `min(1, volume * masterVolume * 2.5)`, but the slider edited `volume` from 0 to 1.
@@ -2333,6 +2343,8 @@ switch to the other editor until the export ended.
   0.4 shows as 100% and is only rewritten when the slider moves. The alternative, dropping the 2.5 and storing the real
   volume, would have needed a migration and a project version check on both platforms.
 - **Checked:** a project with `volume` 0.8 opened at 100% and kept 0.8; Reset stored 0.08; a drag to about 74% stored 0.297.
+
+- **Windows:** `BackgroundMusicConfig.Level` does the same conversion for the inspector.
 
 ## 127. ADR-127: Hide Sensitive Data and Hide Faces Cover the Picture, Not the Timeline
 
@@ -2387,3 +2399,78 @@ switch to the other editor until the export ended.
 - **Limits.** The scan takes 6 to 30 s for 21 s of constant scrolling, longest on first use while macOS prepares the
   recognition model. Text that moves sideways is only followed between its two ends. Names without a known word
   (`KEYCLOAK_ADMIN=...`) need a custom phrase. Something shown for less than about half a second can be missed.
+
+### ADR-127 on Windows
+
+The file, the matching rules, the follower and the circles are the same (`Core/Privacy/`). What differs is how a frame is read.
+
+- **Windows text recognition needs help** (`ReadingAids`, `UnreadInk`). `OcrEngine` drops the rest of a line at a `_`, and often
+  at `=` or `@`: exactly what separates a name from its secret. `_` and `=` are erased from a copy of the picture first and
+  put back into the text by position. Each picture is read twice at different scales (1.5, or 0.75 above 1600 rows). Ink that
+  neither read turned into text is read once more on its own, and if it still says nothing it becomes a placeholder, which is
+  covered when it stands where a value would. On 16 secrets per page in four fonts at 14 to 32 px the plain engine found
+  6 to 16, this finds 15 or 16.
+- **An upper-case setting (`STRIPE_SECRET=...`) is covered to the end of the line or its comment.** The engine splits long
+  values into several words.
+- **A still picture gets a second look after 400 ms,** since a read during a scroll can miss lines.
+- **Faces use YuNet, not the Windows `FaceDetector`.** The whole frame finds faces from 69 px in a 4K picture, 3 x 2
+  overlapping parts from 28 px. The parts are read side by side with one thread each: more threads for one read mostly wait.
+- **Reads that can wait.** `CutsFrom` flags a few parts in nearly every frame of a person in front of a camera, and reading
+  all of those took 12 s for 7 s of video. Only a cut of a quarter of the picture is read at once. A part that shows no face
+  of its own is read every 240 ms, less than the 250 ms a face is covered back from its first sight. Between two reads a
+  cover reaches over all small cuts, otherwise a small camera picture dragged over the screen shows its face there.
+- **One scan at a time** in the whole app (`PrivateCovers`), on a thread below normal priority. A failed scan is not started
+  again by every edit, only when the switches or phrases change or something is exported.
+- **The cover pass** (`CoverPrivate`) blurs once per kind at quarter size, only around the boxes (scissor), and draws each
+  box from that. The time is that of the video frame shown, not the one asked for.
+- **Camera-only recordings:** without Mirror the picture is turned around before it is covered, so the boxes are turned too.
+- **Measured** (Radeon Pro 5500M, i9-9880H; 8 s of still pages, slow and fast scrolling and a file switch, each secret in each
+  frame counted): 1080p 4 of 3604 open, 4K 16 of 4811 and 9 of 3613, all in single frames of the fastest scrolling. Scan 8.5 s
+  and 13 s, memory during it 0.4 GB and 1 GB. On a page whose first or last line
+  stood cut in half at the edge of the picture 90 of 2933 were open. Faces of 57 to 226 px gliding with cuts: 3 of 720 partly open, none fully. 7 s of camera takes 4.3 s, 8 s of screen
+  1.8 to 2.2 s (release build).
+- **Limits.** A line cut by the picture's edge can stay readable, and single frames of a very fast flick can be missed. Without
+  a Windows language with text recognition installed the text scan cannot run: the app says so and does not export with the
+  switch on.
+
+## 128. ADR-128: MP3 Is Decoded Once Into Samples (Windows)
+
+Reported in issue #4: music as MP3 dropped out, the same file as WAV was fine. Media Foundation's MP3 source leaves 12 ms holes
+in its time stamps, and it seeks by estimate: 55 ms off in a variable bitrate file, seconds without the file's header. The
+mixer trusted both, so it played silence in the holes and repeated or skipped parts after a seek.
+
+- **Decision:** `DecodedAudio` decodes an MP3 once from the start, as far as anyone has read, into 16-bit samples in a temporary
+  file, and positions are counted samples. Preview and export share one copy. Two unused copies are kept, since every edit
+  opens the audio again. The file is deleted when it is closed, also after a crash.
+- Other formats still go through Media Foundation directly.
+- `Mp3PlaybackTests` covers constant and variable bitrate, a missing header, and seeking.
+
+## 129. ADR-129: Export Encoder Settings, HEVC That Works, Sharp Cropped Recordings (Windows)
+
+Reported in issue #4: exports are a little blurry, and HEVC stops with `MF_E_TOPO_CODEC_NOT_FOUND`.
+
+- **The encoder is told what to do** (`VideoEncoderTuning`). Without a rate control mode the default was used, which differs
+  per driver. On the Radeon Pro 5500M the default for HEVC writes a corrupt picture (SSIM 0.05), for H.264 twice the bitrate
+  asked for in Baseline profile. Every named mode is fine. **Never leave the mode unset.**
+  Reproduced with the app at `fd56e71` (driver 27.20.14540.15002 of 2021, the only one tried): export any project as HEVC,
+  1080p30 Studio. Every frame decodes without an error, but the picture is mostly green, in software and with D3D11VA (SSIM
+  against the H.264 export 0.24 and 0.16). The same export with the mode set gives 0.995 in both.
+- **Studio uses constant quality 85, High profile,** like macOS; the other presets an unconstrained average bitrate.
+  `ExportEstimator.TargetMp4Bitrate` is unchanged.
+
+  | H.264 (SSIM still / scroll / zoom) | Mbps | |
+  |---|---|---|
+  | 1080p, before | 20.5 | 1.0000 / 0.9870 / 0.9882 |
+  | 1080p, Studio | 10.5 | 0.9998 / 0.9876 / 0.9909 |
+  | 1080p, average bitrate | 7.6 | 0.9999 / 0.9879 / 0.9871 |
+  | 1080p, software encoder | 9.9 | 0.9996 / 0.9877 / 0.9879 |
+  | 2160p, before (scroll / zoom) | 60 | 0.9899 / 0.9926 |
+  | 2160p, Studio (scroll / zoom) | 22.7 | 0.9903 / 0.9932 |
+
+- **HEVC is tried, not looked up** (`HevcEncoder`): one small encode at the export's size decides, once per size and run and off
+  the UI thread. Without it `HEVC` and `Both` are disabled with the reason, and an agent gets an error. When the HEVC pass of `Both`
+  fails, the finished H.264 file is kept. `NS_NO_HEVC=1` acts like such a PC.
+- **A cropped recording that is drawn smaller goes through Lanczos too.** Only the full picture did, and people crop the
+  taskbar away. The crop is part of the cache key.
+- **Not changed:** a 1080p recording exported at 2160p is enlarged with bilinear sampling on both platforms, which looks soft.
+  Another filter is a decision for both. No CPU or GPU switch: the software encoder was not better.

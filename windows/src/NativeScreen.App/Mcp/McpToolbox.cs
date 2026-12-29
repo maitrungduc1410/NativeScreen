@@ -352,7 +352,9 @@ internal sealed class McpToolbox
             ["slices"] = slices,
             ["shortcuts"] = shortcuts,
             ["transcriptWordCount"] = session.Document.Captions.Segments.Count,
-            ["isGeneratingTranscript"] = editor.McpTools.IsTranscribing
+            ["isGeneratingTranscript"] = editor.McpTools.IsTranscribing,
+            ["isScanningSensitiveData"] = editor.McpTools.Privacy.TextProgress is not null,
+            ["isScanningFaces"] = editor.McpTools.Privacy.FaceProgress is not null
         };
         return new JsonObject { ["info"] = info, ["document"] = document };
     }
@@ -981,7 +983,7 @@ internal sealed class McpToolbox
                 return new JsonObject
                 {
                     ["backgroundMusic"] = new JsonArray(BuiltInBackgroundMusic.Genres.SelectMany(BuiltInBackgroundMusic.Tracks).Distinct().Select(item => (JsonNode)item).ToArray()),
-                    ["note"] = "Set audio.backgroundMusic.relativePath to one of these names with update_project."
+                    ["note"] = "Set audio.backgroundMusic.relativePath to one of these names with update_project. audio.backgroundMusic.volume is played 2.5 times as loud: 0.08 (default) is 20%, 0.4 is full volume."
                 };
             case "enums":
                 return new JsonObject { ["enums"] = McpDocument.EnumOptions() };
@@ -1413,6 +1415,13 @@ internal sealed class McpToolbox
             path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), cleanName + extension);
         }
 
+        // Before the file it replaces is deleted.
+        var source = editor.McpExportSource();
+        if (!await CodecPasses.CanEncodeAsync(settings, session.Document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight)))
+        {
+            throw new McpToolException("This PC cannot encode HEVC at this size. Set mp4Codec to h264.");
+        }
+
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (File.Exists(path))
         {
@@ -1428,12 +1437,11 @@ internal sealed class McpToolbox
         editor.McpToast("Exporting video...");
         var started = DateTime.UtcNow;
         var lastReported = -1.0;
+        Exception? hevcFailure;
         try
         {
-            var both = settings.Format == ExportFormat.Mp4 && settings.Mp4Codec == Mp4CodecOption.Both;
-            var passes = both ? 2 : 1;
-            var pass = 0;
-            var reporter = new Progress<ExportProgress>(update =>
+            var passes = CodecPasses.IsBoth(settings) ? 2 : 1;
+            Progress<ExportProgress> Reporter(int pass) => new(update =>
             {
                 var share = (pass + update.Encoded / (double)Math.Max(1, update.Total)) / passes;
                 exports[exportId] = (session.Document.Name, share);
@@ -1444,23 +1452,18 @@ internal sealed class McpToolbox
                     progress?.Invoke(share, $"Exporting {(int)(share * 100)}%");
                 }
             });
-            var exporter = new ProjectExporter(editor.McpExportSource());
-            if (both)
-            {
-                await exporter.RunAsync(path, Codec(settings, Mp4CodecOption.H264), reporter, stop.Token);
-                pass = 1;
-                var hevc = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + "-hevc.mp4");
-                await exporter.RunAsync(hevc, Codec(settings, Mp4CodecOption.H265), reporter, stop.Token);
-            }
-            else
-            {
-                await exporter.RunAsync(path, settings, reporter, stop.Token);
-            }
+            var exporter = new ProjectExporter(source);
+            hevcFailure = await CodecPasses.RunAsync(path, settings, (file, one, pass) => exporter.RunAsync(file, one, Reporter(pass), stop.Token), stop.Token);
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
             // The client did not ask for this, so it still needs an answer.
             throw new McpToolException("The export was stopped in the editor.");
+        }
+        catch (SharpGen.Runtime.SharpGenException exception)
+        {
+            CrashLog.Write(exception, "export", ending: false);
+            throw new McpToolException($"Export failed: {EditorWindow.ExportFailureText(exception)} (0x{exception.HResult:X8})");
         }
         finally
         {
@@ -1478,7 +1481,7 @@ internal sealed class McpToolbox
         }
 
         editor.McpToast("Export finished");
-        return new JsonObject
+        var result = new JsonObject
         {
             ["path"] = path,
             ["target"] = target,
@@ -1486,13 +1489,13 @@ internal sealed class McpToolbox
             ["seconds"] = (DateTime.UtcNow - started).TotalSeconds,
             ["config"] = JsonNode.Parse(ProjectJson.Serialize(settings))
         };
-    }
+        if (hevcFailure is not null)
+        {
+            CrashLog.Write(hevcFailure, "export", ending: false);
+            result["note"] = $"Only the H.264 file was written: encoding HEVC failed (0x{hevcFailure.HResult:X8}).";
+        }
 
-    private static ExportSettings Codec(ExportSettings settings, Mp4CodecOption codec)
-    {
-        var copy = ProjectJson.Clone(settings);
-        copy.Mp4Codec = codec;
-        return copy;
+        return result;
     }
 }
 

@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using NativeScreen.Core;
 using NativeScreen.Export;
+using NativeScreen.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 
@@ -220,14 +221,15 @@ public sealed partial class EditorWindow
         section.Children.Add(advanced);
         if (exportAdvancedOpen)
         {
+            var hevc = KnownHevcSupport();
             var codecs = new List<Button>
             {
                 CodecPill("H.264", Mp4CodecOption.H264),
-                CodecPill("HEVC", Mp4CodecOption.H265)
+                CodecPill("HEVC", Mp4CodecOption.H265, hevc != false)
             };
             if (!exportToClipboard)
             {
-                codecs.Add(CodecPill("Both", Mp4CodecOption.Both));
+                codecs.Add(CodecPill("Both", Mp4CodecOption.Both, hevc != false));
             }
 
             section.Children.Add(Ui.Text("Codec", 13, "Ink88"));
@@ -238,6 +240,10 @@ public sealed partial class EditorWindow
                 Mp4CodecOption.Both => "Saves both an H.264 and an HEVC file next to each other. Export may be slower, since it has to encode two files at once.",
                 _ => "Great compatibility. Can play literally everywhere. Worse quality to file size ratio than HEVC."
             }, 12.5, "Ink60"));
+            if (hevc == false)
+            {
+                section.Children.Add(Ui.Text(NoHevcMessage, 12.5, "Ink60"));
+            }
         }
 
         return section;
@@ -246,8 +252,35 @@ public sealed partial class EditorWindow
     private Button CompressionPill(string title, ExportCompression compression) =>
         ExportPill(title, exportSettings.Compression == compression, ExportChange(() => exportSettings.Compression = compression));
 
-    private Button CodecPill(string title, Mp4CodecOption codec) =>
-        ExportPill(title, exportSettings.Mp4Codec == codec, ExportChange(() => exportSettings.Mp4Codec = codec));
+    internal const string NoHevcMessage = "This PC cannot encode HEVC at this size. Choose H.264.";
+
+    private Button CodecPill(string title, Mp4CodecOption codec, bool enabled = true) =>
+        ExportPill(title, exportSettings.Mp4Codec == codec, enabled ? ExportChange(() => exportSettings.Mp4Codec = codec) : null);
+
+    /// <summary>
+    /// Whether HEVC works at the chosen size, or null while it is being tried; the settings are drawn again with the answer.
+    /// A saved HEVC choice stays selected and is refused at the start: the codec is never changed silently.
+    /// </summary>
+    private bool? KnownHevcSupport()
+    {
+        var aspect = session.Document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight);
+        var (width, height) = exportSettings.OutputSize(aspect);
+        if (HevcEncoder.Known(width, height, exportSettings.Fps) is { } known)
+        {
+            return known;
+        }
+
+        _ = Ask();
+        return null;
+
+        async Task Ask()
+        {
+            if (!await HevcEncoder.IsAvailableAsync(width, height, exportSettings.Fps) && !closed && !session.IsExportRunning && ExportOverlay.Visibility == Visibility.Visible)
+            {
+                ShowExportOverlay();
+            }
+        }
+    }
 
     private StackPanel GifSection()
     {
@@ -329,6 +362,24 @@ public sealed partial class EditorWindow
     /// <summary><paramref name="fromSettings"/>: started from the export settings, which come back if the save dialog is cancelled.</summary>
     private async Task StartExport(bool fromSettings)
     {
+        if (session.IsExportRunning)
+        {
+            return;
+        }
+
+        var aspect = session.Document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight);
+        if (!await CodecPasses.CanEncodeAsync(exportSettings, aspect))
+        {
+            CrashLog.Note("export refused: no HEVC encoder for this size");
+            ShowToast(NoHevcMessage);
+            return;
+        }
+
+        if (closed)
+        {
+            return;
+        }
+
         var gif = exportSettings.Format == ExportFormat.Gif;
         var extension = gif ? ".gif" : ".mp4";
         if (exportToClipboard)
@@ -381,9 +432,10 @@ public sealed partial class EditorWindow
             }
 
             var direct = false;
+            Exception? hevcFailure;
             try
             {
-                await encoding;
+                hevcFailure = await encoding;
             }
             catch (Exception exception) when (!gif && artifacts.ShouldEncodeAgainAt(destination, exception) && !cancel.IsCancellationRequested)
             {
@@ -395,12 +447,11 @@ public sealed partial class EditorWindow
                 showShare(0);
                 try
                 {
-                    await Encode(new ProjectExporter(CurrentExportSource()), settings, destination, showShare, cancel.Token);
+                    hevcFailure = await Encode(new ProjectExporter(CurrentExportSource()), settings, destination, showShare, cancel.Token);
                 }
                 catch
                 {
-                    var withCompanion = settings.Format == ExportFormat.Mp4 && settings.Mp4Codec == Mp4CodecOption.Both;
-                    await Task.Run(() => ExportArtifacts.DeletePartial(destination, withCompanion));
+                    await Task.Run(() => ExportArtifacts.DeletePartial(destination, CodecPasses.IsBoth(settings)));
                     throw;
                 }
             }
@@ -414,7 +465,7 @@ public sealed partial class EditorWindow
             }
 
             CrashLog.Note("export finished");
-            ShowToast(Loc.F("Exported %@", name));
+            ShowExported(name, hevcFailure);
             _ = ReviewPrompt.NoteSuccessfulExport(this, () => !closed && !session.IsExportRunning);
         }
         catch (OperationCanceledException)
@@ -426,7 +477,7 @@ public sealed partial class EditorWindow
         {
             CrashLog.Note($"export failed: {exception.GetType().Name} 0x{exception.HResult:X8}");
             CrashLog.Write(exception, "export", ending: false);
-            ShowToast(Loc.F("Export failed: %@", exception.Message));
+            ShowToast(Loc.F("Export failed: %@", ExportFailureText(exception)));
         }
         finally
         {
@@ -458,23 +509,33 @@ public sealed partial class EditorWindow
         return (await picker.PickSaveFileAsync())?.Path;
     }
 
-    /// <summary>Both codecs write &lt;name&gt;.mp4 and &lt;name&gt;-hevc.mp4 one after the other; progress covers the pair.</summary>
-    private static async Task Encode(ProjectExporter exporter, ExportSettings settings, string filePath, Action<double> showShare, CancellationToken token)
+    private void ShowExported(string name, Exception? hevcFailure)
     {
-        var both = settings.Format == ExportFormat.Mp4 && settings.Mp4Codec == Mp4CodecOption.Both;
-        var passes = both ? 2 : 1;
+        if (hevcFailure is null)
+        {
+            ShowToast(Loc.F("Exported %@", name));
+            return;
+        }
+
+        CrashLog.Note($"export: HEVC failed 0x{hevcFailure.HResult:X8}, the H.264 file was kept");
+        CrashLog.Write(hevcFailure, "export", ending: false);
+        ShowToast(Loc.F("Exported %@. The HEVC file could not be made.", name));
+    }
+
+    /// <summary>A sentence instead of the system's codes for an encoder failure; the log has those.</summary>
+    internal static string ExportFailureText(Exception exception) =>
+        ExportArtifacts.IsDiskFull(exception) || exception is not SharpGen.Runtime.SharpGenException
+            ? exception.Message
+            : Loc.T("The video encoder of this PC could not do this export. Try a smaller size or H.264.");
+
+    /// <summary>Progress covers both files of `Both`. Returns why its HEVC file is missing, if it is.</summary>
+    private static Task<Exception?> Encode(ProjectExporter exporter, ExportSettings settings, string filePath, Action<double> showShare, CancellationToken token)
+    {
+        var passes = CodecPasses.IsBoth(settings) ? 2 : 1;
         // One reporter per pass: updates reach the UI thread later, so a shared pass number would turn the last updates of
         // the first pass into the second half.
         Progress<ExportProgress> Pass(int pass) => new(update => showShare((pass + update.Encoded / (double)Math.Max(1, update.Total)) / passes));
-        if (both)
-        {
-            await exporter.RunAsync(filePath, CopySettings(settings, Mp4CodecOption.H264), Pass(0), token);
-            await exporter.RunAsync(ExportArtifacts.CompanionPath(filePath), CopySettings(settings, Mp4CodecOption.H265), Pass(1), token);
-        }
-        else
-        {
-            await exporter.RunAsync(filePath, settings, Pass(0), token);
-        }
+        return CodecPasses.RunAsync(filePath, settings, (path, one, pass) => exporter.RunAsync(path, one, Pass(pass), token), token);
     }
 
     private async Task RunExport(string filePath, string fileName, bool toClipboard = false)
@@ -490,7 +551,7 @@ public sealed partial class EditorWindow
         CrashLog.Note($"export started ({exportSettings.Format}, {exportSettings.ResolutionHeight}p, {exportSettings.Fps} fps)");
         try
         {
-            await Encode(new ProjectExporter(CurrentExportSource()), CopySettings(exportSettings.Mp4Codec), filePath, showShare, cancel.Token);
+            var hevcFailure = await Encode(new ProjectExporter(CurrentExportSource()), CopySettings(exportSettings.Mp4Codec), filePath, showShare, cancel.Token);
             CrashLog.Note("export finished");
             if (toClipboard)
             {
@@ -503,7 +564,7 @@ public sealed partial class EditorWindow
             }
             else
             {
-                ShowToast(Loc.F("Exported %@", fileName));
+                ShowExported(fileName, hevcFailure);
             }
 
             _ = ReviewPrompt.NoteSuccessfulExport(this, () => !closed && !session.IsExportRunning);
@@ -518,7 +579,7 @@ public sealed partial class EditorWindow
             CrashLog.Note($"export failed: {exception.GetType().Name} 0x{exception.HResult:X8}");
             // The toast has only the message; the file keeps the stack for a bug report (spec/06 ADR-98).
             CrashLog.Write(exception, "export", ending: false);
-            ShowToast(Loc.F("Export failed: %@", exception.Message));
+            ShowToast(Loc.F("Export failed: %@", ExportFailureText(exception)));
         }
         finally
         {

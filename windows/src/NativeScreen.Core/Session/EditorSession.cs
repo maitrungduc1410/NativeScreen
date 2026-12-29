@@ -722,18 +722,7 @@ public sealed partial class EditorSession
             Intensity = type == MaskType.Spotlight ? 50 : 36,
             Keyframes = [new MaskKeyframe { SourceMs = start }]
         };
-        Mutate(document =>
-        {
-            var track = document.Timeline.MaskTracks.Find(item => !item.Items.Exists(other => other.SourceStartMs < end && other.SourceEndMs > start));
-            if (track is null)
-            {
-                track = new MaskTrack { Id = NewId() };
-                document.Timeline.MaskTracks.Add(track);
-            }
-
-            track.Items.Add(created);
-        });
-        SelectMask(created.Id);
+        InsertMaskOnFreeTrack(created);
     }
 
     /// <summary>Returns false when the time is within 100 ms of a slice edge.</summary>

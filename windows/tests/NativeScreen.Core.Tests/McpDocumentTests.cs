@@ -143,7 +143,7 @@ public sealed class McpDocumentTests
         Assert.Equal(ZoomMode.Manual, McpDocument.Parse<ZoomMode>("manual"));
         Assert.Null(McpDocument.Parse<ZoomMode>("nope"));
         Assert.Contains("pen", options["timeline.annotationTracks[].items[].kind"]!.AsArray().Select(item => item!.GetValue<string>()));
-        Assert.Equal(31, options.Count);
+        Assert.Equal(34, options.Count);
     }
 
     [Fact]

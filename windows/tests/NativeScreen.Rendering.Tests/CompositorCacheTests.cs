@@ -44,6 +44,48 @@ public sealed class CompositorCacheTests
         Assert.NotEqual(white, black);
     }
 
+    /// <summary>
+    /// A crop that shrinks goes through the same filter as the whole recording: one-pixel stripes at two thirds of their
+    /// size stay grey with Lanczos, and alias to strong bands with bilinear sampling (spec/06 ADR-129).
+    /// </summary>
+    [Fact]
+    public void ACroppedRecordingShrinksWithoutAliasing()
+    {
+        var pixels = new byte[1920 * 1080 * 3 / 2];
+        for (var index = 0; index < 1920 * 1080; index++)
+        {
+            pixels[index] = (byte)(index % 1920 % 2 == 0 ? 235 : 16);
+        }
+
+        pixels.AsSpan(1920 * 1080).Fill(128);
+        using var compositor = new FrameCompositor();
+        var source = new OneFrame { Current = new VideoFrame(pixels, 1920, 1080, 0) };
+        byte Spread(Rect01 crop, out byte[] frame)
+        {
+            var document = new ProjectDocument();
+            document.Canvas.CropRect01 = crop;
+            frame = Compose(compositor, document, new PlaybackTrajectorySolver(1000, [], [], document), source, 960, 540);
+            var row = frame.AsSpan((270 * 960 + 300) * 4, 360 * 4);
+            byte low = 255, high = 0;
+            for (var index = 0; index < row.Length; index += 4)
+            {
+                low = Math.Min(low, row[index]);
+                high = Math.Max(high, row[index]);
+            }
+
+            return (byte)(high - low);
+        }
+
+        var whole = Spread(new Rect01(0, 0, 1, 1), out _);
+        var cropped = Spread(new Rect01(0, 0, 1, 0.95), out var first);
+        Assert.InRange(cropped, 0, whole + 12);
+
+        // Another crop of the same size and frame must not reuse the first one's picture.
+        Spread(new Rect01(0, 0.05, 1, 0.95), out _);
+        Spread(new Rect01(0, 0, 1, 0.95), out var again);
+        Assert.Equal(first, again);
+    }
+
     [Fact]
     public void ANewCameraFrameIsDrawnAndTheSameOneReused()
     {

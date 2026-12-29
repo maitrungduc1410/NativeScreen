@@ -105,6 +105,48 @@ public sealed class AnnotationRenderingTests
         Assert.NotEqual(middle, rest);
     }
 
+    /// <summary>A highlight is a see-through band that sweeps on from its left edge, also when turned (spec/06 ADR-125).</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(30)]
+    public void AHighlightSweepsOnFromItsLeftEdge(double degrees)
+    {
+        using var compositor = new FrameCompositor();
+        var document = new ProjectDocument();
+        var band = Item(AnnotationKind.Rectangle, i =>
+        {
+            i.Anchor = AnnotationAnchor.Canvas;
+            i.Position01 = new Point01(0.5, 0.5);
+            i.Size01 = new Size01(0.4, 0.1);
+            i.RotationDegrees = degrees;
+            i.Highlighter = true;
+            i.Color = "#FF0000";
+            i.Enter = AnnotationAnimation.Draw;
+            i.Easing = AnnotationEasing.Linear;
+            i.AnimationMs = 1000;
+        });
+        document.Timeline.AnnotationTracks = [new AnnotationTrack { Items = [band] }];
+        int Red(byte[] pixels, double along)
+        {
+            // From the center along the band, in pixels.
+            var angle = degrees * Math.PI / 180;
+            var (b, _, r, _) = At(pixels, 1280, (640 + along * Math.Cos(angle)) / 1280, (360 + along * Math.Sin(angle)) / 720, 720);
+            return r - b;
+        }
+
+        var whole = Compose(compositor, document, 2000, 1280, 720, $"highlight-{degrees}");
+        var background = Compose(compositor, new ProjectDocument(), 2000, 1280, 720);
+        // Alpha 0.42 over the gray recording.
+        Assert.InRange(Red(whole, 0) - Red(background, 0), 95, 118);
+        Assert.InRange(Math.Abs(Red(whole, 200) - Red(whole, -200)), 0, 2);
+
+        // 60% of 512 px drawn: up to 51 px right of the center.
+        var sweeping = Compose(compositor, document, 600, 1280, 720, $"highlight-{degrees}-sweep");
+        Assert.InRange(Math.Abs(Red(sweeping, 46) - Red(whole, 46)), 0, 2);
+        Assert.InRange(Math.Abs(Red(sweeping, 56) - Red(background, 56)), 0, 2);
+        Assert.InRange(Math.Abs(Red(sweeping, -200) - Red(whole, -200)), 0, 2);
+    }
+
     [Fact]
     public void ScreenPinnedItemsFollowTheZoomAndKeepTheirSize()
     {

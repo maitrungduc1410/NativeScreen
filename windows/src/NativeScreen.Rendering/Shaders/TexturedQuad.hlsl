@@ -12,6 +12,9 @@ cbuffer Quad : register(b0)
     // A cursor hand's index finger folding on a click (spec/06 ADR-95): above v = fold.x the sprite is squashed toward that
     // seam by fold.y. The map is continuous at the seam, so the finger does not tear. fold.y = 0 turns it off.
     float4 fold;
+    // A highlight band sweeping on (spec/06 ADR-125): only pixels where dot(sweep.xyz, (x, y, 1)) is positive are drawn, with
+    // a one pixel edge. sweep.w = 0 turns it off.
+    float4 sweep;
 };
 
 Texture2D<float4> image : register(t0);
@@ -42,6 +45,11 @@ float4 main(float4 position : SV_Position) : SV_Target
     {
         float2 center = clipRect.xy + clipRect.zw * 0.5;
         coverage = saturate(0.5 - sdRoundRect(position.xy - center, clipRect.zw * 0.5, clipRadius));
+    }
+
+    if (sweep.w > 0.5)
+    {
+        coverage *= saturate(0.5 + dot(sweep.xyz, px));
     }
 
     float4 color = image.Sample(linearClamp, uv);

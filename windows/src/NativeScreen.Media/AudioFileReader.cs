@@ -5,7 +5,13 @@ namespace NativeScreen.Media;
 /// <summary>Random access to the first audio stream of a file as 16-bit PCM, at the file's own rate and channel count.</summary>
 public sealed class AudioFileReader : IDisposable
 {
-    private readonly IMFSourceReader reader;
+    private const int DecodedBlockFrames = 4096;
+
+    // Exactly one of these: an MP3 is read from its decoded copy, everything else straight from the file.
+    private readonly IMFSourceReader? reader;
+    private readonly DecodedAudio? decoded;
+    private long decodedFrame;
+    private bool disposed;
 
     public int SampleRate { get; }
     public int Channels { get; }
@@ -13,7 +19,19 @@ public sealed class AudioFileReader : IDisposable
     public AudioFileReader(string path)
     {
         MediaFoundationRuntime.EnsureStarted();
-        reader = MediaFactory.MFCreateSourceReaderFromURL(path, null);
+        if (string.Equals(Path.GetExtension(path), ".mp3", StringComparison.OrdinalIgnoreCase))
+        {
+            decoded = DecodedAudio.Acquire(path, () => new Mp3Blocks(path));
+            (SampleRate, Channels) = (decoded.SampleRate, decoded.Channels);
+            return;
+        }
+
+        (reader, SampleRate, Channels) = OpenPcm(path);
+    }
+
+    private static (IMFSourceReader Reader, int SampleRate, int Channels) OpenPcm(string path)
+    {
+        var reader = MediaFactory.MFCreateSourceReaderFromURL(path, null);
         try
         {
             reader.SetStreamSelection(SourceReaderIndex.AllStreams, false);
@@ -24,8 +42,7 @@ public sealed class AudioFileReader : IDisposable
             requested.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u);
             reader.SetCurrentMediaType(SourceReaderIndex.FirstAudioStream, requested);
             using var actual = reader.GetCurrentMediaType(SourceReaderIndex.FirstAudioStream);
-            SampleRate = (int)actual.GetUInt32(MediaTypeAttributeKeys.AudioSamplesPerSecond);
-            Channels = (int)actual.GetUInt32(MediaTypeAttributeKeys.AudioNumChannels);
+            return (reader, (int)actual.GetUInt32(MediaTypeAttributeKeys.AudioSamplesPerSecond), (int)actual.GetUInt32(MediaTypeAttributeKeys.AudioNumChannels));
         }
         catch
         {
@@ -54,16 +71,38 @@ public sealed class AudioFileReader : IDisposable
         }
     }
 
-    public double DurationMs => Convert.ToInt64(reader.GetPresentationAttribute(SourceReaderIndex.MediaSource, PresentationDescriptionAttributeKeys.Duration).Value) / 10_000.0;
+    /// <summary>For an MP3 this decodes the whole file: without its header Media Foundation only guesses the length.</summary>
+    public double DurationMs => decoded is not null
+        ? decoded.TotalFrames() * 1000.0 / SampleRate
+        : Convert.ToInt64(reader!.GetPresentationAttribute(SourceReaderIndex.MediaSource, PresentationDescriptionAttributeKeys.Duration).Value) / 10_000.0;
 
     public void Seek(double positionMs)
     {
-        reader.Flush(SourceReaderIndex.FirstAudioStream);
+        if (decoded is not null)
+        {
+            decodedFrame = (long)(Math.Max(0, positionMs) / 1000 * SampleRate);
+            return;
+        }
+
+        reader!.Flush(SourceReaderIndex.FirstAudioStream);
         reader.SetCurrentPosition((long)(Math.Max(0, positionMs) * 10_000));
     }
 
     /// <summary>The next block of interleaved samples and its start time, or null at the end of the stream.</summary>
-    public unsafe (short[] Samples, double StartMs)? ReadBlock()
+    public (short[] Samples, double StartMs)? ReadBlock()
+    {
+        if (decoded is null)
+        {
+            return ReadBlock(reader!);
+        }
+
+        var startMs = decodedFrame * 1000.0 / SampleRate;
+        var samples = decoded.Read(decodedFrame, DecodedBlockFrames);
+        decodedFrame += samples.Length / Channels;
+        return samples.Length > 0 ? (samples, startMs) : null;
+    }
+
+    private static unsafe (short[] Samples, double StartMs)? ReadBlock(IMFSourceReader reader)
     {
         while (true)
         {
@@ -93,5 +132,30 @@ public sealed class AudioFileReader : IDisposable
         }
     }
 
-    public void Dispose() => reader.Dispose();
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        reader?.Dispose();
+        decoded?.Release();
+    }
+
+    private sealed class Mp3Blocks : IMp3Blocks
+    {
+        private readonly IMFSourceReader reader;
+
+        public Mp3Blocks(string path) => (reader, SampleRate, Channels) = OpenPcm(path);
+
+        public int SampleRate { get; }
+
+        public int Channels { get; }
+
+        public short[]? Next() => ReadBlock(reader)?.Samples;
+
+        public void Dispose() => reader.Dispose();
+    }
 }

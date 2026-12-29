@@ -171,7 +171,12 @@ public sealed partial class EditorWindow : Window
         tools.HoverChangesChanged += HoverChangesChanged;
         tools.HoverScanProgressChanged += ShowHoverScanProgress;
         tools.EnsureHoverChanges();
+        tools.Privacy.CoverChanged += PrivateCoverChanged;
+        tools.Privacy.ScanningChanged += inspector.Rebuild;
+        tools.Privacy.ProgressChanged += inspector.ShowPrivateScanProgress;
+        tools.Privacy.Ensure();
         session.SelectionChanged += SelectionChanged;
+        session.RevealSelectionRequested += timeline.RevealSelection;
         Activated += WindowActivated;
         AppTheme.Changed += ThemeChanged;
         SetUpAgentsButton();
@@ -509,11 +514,28 @@ public sealed partial class EditorWindow : Window
                 var item = new MenuFlyoutItem { Text = Loc.T(kind.Title()), Icon = new FontIcon { Glyph = glyph } };
                 item.Click += (_, _) => _ = AddAnnotation(chosen);
                 menu.Items.Add(item);
+                if (kind == AnnotationKind.Rectangle)
+                {
+                    var highlight = new MenuFlyoutItem { Text = Loc.T("Highlight"), Icon = new FontIcon { Glyph = "\uE7E6" } };
+                    ToolTipService.SetToolTip(highlight, Loc.T("Marks a line of text"));
+                    highlight.Click += (_, _) => AddHighlight();
+                    menu.Items.Add(highlight);
+                }
             }
 
             menu.ShowAt(button!);
         });
         return button;
+    }
+
+    private void AddHighlight()
+    {
+        if (session.IsPlaying)
+        {
+            TogglePlayback();
+        }
+
+        session.AddHighlightAtPlayhead();
     }
 
     private async Task AddAnnotation(AnnotationKind kind)
@@ -707,6 +729,7 @@ public sealed partial class EditorWindow : Window
         ScheduleSave();
         tools.EnsureFaceTrack();
         tools.EnsureHoverChanges();
+        tools.Privacy.Ensure();
         if (CurrentTabAvailability() != railAvailability)
         {
             RefreshTabRail();
@@ -768,6 +791,14 @@ public sealed partial class EditorWindow : Window
 
     // The cursor was solved again around the highlights read from the video (spec/06 ADR-108).
     private void HoverChangesChanged()
+    {
+        if (!closed)
+        {
+            DrawPreview();
+        }
+    }
+
+    private void PrivateCoverChanged()
     {
         if (!closed)
         {
@@ -1019,6 +1050,7 @@ public sealed partial class EditorWindow : Window
             HasCamera = source.HasCamera,
             PackageDirectory = source.PackagePath,
             FaceTrack = tools.FaceTrack,
+            PrivateCover = tools.Privacy.Cover,
             PersonMasks = tools.PreviewMasks,
             CameraOnly = source.Project?.IsCameraOnly == true,
             HiddenAnnotationId = session.EditingAnnotationTextId
@@ -1134,6 +1166,7 @@ public sealed partial class EditorWindow : Window
         tools.CancelTranscript();
         tools.CancelFaceScan();
         tools.CancelHoverScan();
+        tools.Privacy.Close();
         tools.StopMusicPreview();
         tools.Dispose();
         clickSounds.Dispose();
@@ -1178,12 +1211,16 @@ public sealed partial class EditorWindow : Window
         session.VoiceoverSplitting -= VoiceoverSplitting;
         session.TrajectorySolved -= TrajectorySolved;
         session.SelectionChanged -= SelectionChanged;
+        session.RevealSelectionRequested -= timeline.RevealSelection;
         tools.Changed -= inspector.Rebuild;
         ModelDownloads.Changed -= inspector.Rebuild;
         ModelDownloads.ProgressChanged -= inspector.ShowModelProgress;
         tools.FaceTrackChanged -= FaceEffectsChanged;
         tools.HoverChangesChanged -= HoverChangesChanged;
         tools.HoverScanProgressChanged -= ShowHoverScanProgress;
+        tools.Privacy.CoverChanged -= PrivateCoverChanged;
+        tools.Privacy.ScanningChanged -= inspector.Rebuild;
+        tools.Privacy.ProgressChanged -= inspector.ShowPrivateScanProgress;
         tools.PreviewMasks.MaskUpdated -= PersonMaskUpdated;
         TearDownAgentsButton();
         Root.PreviewKeyDown -= RootKeyDown;
@@ -1586,7 +1623,7 @@ public sealed partial class EditorWindow : Window
         foreach (var path in AppSettings.Shared.RecentProjects)
         {
             var target = path;
-            menu.Items.Add(Menu(Path.GetFileNameWithoutExtension(path), () => _ = Projects.Open(target, Root.XamlRoot)));
+            menu.Items.Add(Menu(Path.GetFileNameWithoutExtension(path), () => _ = Projects.OpenRecent(target, Root.XamlRoot)));
         }
 
         menu.IsEnabled = menu.Items.Count > 0;

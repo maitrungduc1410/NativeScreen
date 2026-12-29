@@ -279,6 +279,17 @@ public sealed class BackgroundMusicConfig
     public double Volume { get; set; } = 0.08;
     public bool Muted { get; set; }
     public bool DuckDuringSpeech { get; set; } = true;
+
+    /// <summary>
+    /// The volume the mix plays at master volume 1, 0...1, for the slider: the stored volume counts 2.5 times
+    /// (<see cref="AudioMix.MusicGain"/>), so above 0.4 it changes nothing (spec/06 ADR-126).
+    /// </summary>
+    [JsonIgnore]
+    public double Level
+    {
+        get => Math.Min(1, Volume * 2.5);
+        set => Volume = value / 2.5;
+    }
 }
 
 public sealed class AudioConfig

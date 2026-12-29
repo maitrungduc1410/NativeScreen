@@ -83,8 +83,7 @@ public sealed partial class FrameCompositor
                     (RenderLayer Layer, Vector2 Origin, Vector2 Box)? sprite;
                     if (item.Kind == AnnotationKind.Text)
                     {
-                        var count = AnnotationMath.TextElementCount(item.Text);
-                        int? visible = state.Reveal < 0.999 ? (int)Math.Ceiling(count * state.Reveal) : null;
+                        var visible = item.VisibleCharacterCount(state.Reveal);
                         if (visible == 0)
                         {
                             continue;
@@ -132,11 +131,18 @@ public sealed partial class FrameCompositor
                 {
                     var center = point(item.Position01);
                     var half = AnnotationMath.ShapeHalfSize(item, point);
-                    var alpha = item.Kind == AnnotationKind.Pen && item.Highlighter ? opacity * 0.42f : opacity;
-                    if (LineSprite(item, width, height, new Vector2(center.X + shift, center.Y + lift), new Vector2((float)half.Width * scale, (float)half.Height * scale), angle, scale, state.DrawProgress) is { } line)
+                    var highlight = item.IsHighlightBox;
+                    var alpha = highlight || item.Kind == AnnotationKind.Pen && item.Highlighter ? opacity * 0.42f : opacity;
+                    var middle = new Vector2(center.X + shift, center.Y + lift);
+                    var size = new Vector2((float)half.Width * scale, (float)half.Height * scale);
+
+                    // A highlight is drawn whole once; drawing on is a sweep over that one picture (spec/06 ADR-125).
+                    if (LineSprite(item, width, height, middle, size, angle, scale, highlight ? 1 : state.DrawProgress) is { } line)
                     {
+                        var sweep = highlight && state.DrawProgress < 0.999 ? Sweep(middle, angle, size.X * (2 * (float)state.DrawProgress - 1)) : default;
+
                         // A marker is see-through as one layer, so crossings do not darken.
-                        DrawSprite(target, line.Layer, Matrix3x2.CreateTranslation(line.Origin), alpha);
+                        DrawSprite(target, line.Layer, Matrix3x2.CreateTranslation(line.Origin), alpha, sweep);
                     }
 
                     break;
@@ -161,7 +167,15 @@ public sealed partial class FrameCompositor
     // Canvas to target: identity, or the lens patch magnification while the sharp lens scene is drawn (ADR-86).
     private Matrix3x2 sceneView = Matrix3x2.Identity;
 
-    private void DrawSprite(RenderLayer target, RenderLayer sprite, Matrix3x2 spriteToCanvas, float opacity)
+    /// <summary>The side of a line to keep, for `DrawQuad`: where x along `angle`, measured from `center`, is below `limit`.</summary>
+    private Vector4 Sweep(Vector2 center, float angle, float limit)
+    {
+        Matrix3x2.Invert(Matrix3x2.CreateRotation(angle) * Matrix3x2.CreateTranslation(center) * sceneView, out var local);
+        var length = MathF.Max(0.0001f, MathF.Sqrt(local.M11 * local.M11 + local.M21 * local.M21));
+        return new Vector4(-local.M11 / length, -local.M21 / length, (limit - local.M31) / length, 1);
+    }
+
+    private void DrawSprite(RenderLayer target, RenderLayer sprite, Matrix3x2 spriteToCanvas, float opacity, Vector4 sweep = default)
     {
         Matrix3x2.Invert(spriteToCanvas * sceneView, out var inverse);
         var map = new QuadMap(
@@ -169,7 +183,7 @@ public sealed partial class FrameCompositor
             new Vector4(inverse.M12 / sprite.Height, inverse.M22 / sprite.Height, inverse.M32 / sprite.Height, 0));
         RebindPipeline(target);
         _graphics.Context.OMSetBlendState(_sourceOver);
-        DrawQuad(sprite.View, map, default, 0, opacity);
+        DrawQuad(sprite.View, map, default, 0, opacity, sweep: sweep);
     }
 
     // MARK: Sprites
@@ -536,7 +550,7 @@ public sealed partial class FrameCompositor
         var steps = (int)Math.Round(progress * AnnotationMath.DrawSteps(item));
         var key = string.Create(
             CultureInfo.InvariantCulture,
-            $"line|{item.Kind}|{Q(a.X)},{Q(a.Y)}|{Q(b.X)},{Q(b.Y)}|{item.Bend}|{rotation}|{stroke}|{item.Color}|{item.FillOpacity}|{corner}|{steps}|{left},{top},{right},{bottom}|{(item.Kind == AnnotationKind.Pen ? AnnotationMath.PenHash(item) : 0)}");
+            $"line|{item.Kind}|{Q(a.X)},{Q(a.Y)}|{Q(b.X)},{Q(b.Y)}|{item.Bend}|{rotation}|{stroke}|{item.Color}|{item.FillOpacity}|{corner}|{steps}|{left},{top},{right},{bottom}|{(item.Kind == AnnotationKind.Pen ? AnnotationMath.PenHash(item) : item.IsHighlightBox ? 1 : 0)}");
         var origin = new Vector2(left, top);
         if (CachedSprite(key) is { } hit)
         {
@@ -545,7 +559,7 @@ public sealed partial class FrameCompositor
 
         var factory = Overlays.Factory;
         var color = Rgb(item.Color);
-        var highlighter = item.Kind == AnnotationKind.Pen && item.Highlighter;
+        var highlighter = item.IsHighlightBox || item.Kind == AnnotationKind.Pen && item.Highlighter;
         void Draw(ID2D1DeviceContext5 context)
         {
             context.Transform = Matrix3x2.CreateTranslation(-left, -top);
@@ -623,6 +637,14 @@ public sealed partial class FrameCompositor
 
                 using (shape)
                 {
+                    if (item.IsHighlightBox)
+                    {
+                        // A flat band with no outline: the layer's alpha makes it see-through.
+                        context.FillGeometry(shape, brush);
+                        context.Transform = Matrix3x2.Identity;
+                        return;
+                    }
+
                     if (item.FillOpacity > 0.001)
                     {
                         using var fill = context.CreateSolidColorBrush(new Color4(color.R, color.G, color.B, (float)(item.FillOpacity * progress)));

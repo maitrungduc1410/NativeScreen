@@ -9,7 +9,7 @@ public sealed class EditorSessionSegmentsTests
         var document = new ProjectDocument();
         document.Timeline.Slices = [new ClipSlice { Id = "a", SourceStartMs = 0, SourceEndMs = 10000 }];
         document.Timeline.Zooms = [new ZoomBlock { Id = "z", SourceStartMs = 1000, SourceEndMs = 3000, Scale = 2 }];
-        document.Timeline.MaskTracks = [new MaskTrack { Id = "t", Items = [new MaskItem { Id = "m", SourceStartMs = 4000, SourceEndMs = 6000 }] }];
+        document.Timeline.MaskTracks = [new MaskTrack { Id = "t", Items = [new MaskItem { Id = "m", SourceStartMs = 4000, SourceEndMs = 6000, Keyframes = [new MaskKeyframe { SourceMs = 4500 }] }] }];
         return new EditorSession(document, 10000);
     }
 
@@ -60,6 +60,24 @@ public sealed class EditorSessionSegmentsTests
         session.PasteFromClipboard();
         Assert.Equal(2, session.Document.Timeline.Zooms.Count);
         Assert.Equal(3, session.Document.Timeline.Zooms[1].Scale);
+    }
+
+    [Fact]
+    public void APastedMaskTakesAFreeTrackAndBringsItsMotion()
+    {
+        var session = Session();
+        var original = session.Document.Timeline.MaskTracks.SelectMany(track => track.Items).First(item => item.Id == "m");
+        var offsets = original.Keyframes.Select(keyframe => keyframe.SourceMs - original.SourceStartMs).ToList();
+        var revealed = 0;
+        session.RevealSelectionRequested += () => revealed++;
+        session.CopyMask("m");
+        session.Scrub(4100);
+        session.PasteFromClipboard();
+        Assert.Equal(2, session.Document.Timeline.MaskTracks.Count);
+        var pasted = Assert.Single(session.Document.Timeline.MaskTracks[1].Items);
+        Assert.Equal(offsets, pasted.Keyframes.Select(keyframe => keyframe.SourceMs - pasted.SourceStartMs));
+        Assert.Equal(pasted.Id, session.SelectedMaskId);
+        Assert.Equal(1, revealed);
     }
 
     [Fact]

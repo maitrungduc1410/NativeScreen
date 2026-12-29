@@ -119,7 +119,7 @@ public partial class App : Application
             foreach (var path in AppSettings.Shared.RecentProjects.Take(10))
             {
                 var target = path;
-                items.Add((Path.GetFileNameWithoutExtension(path), () => _ = Projects.Open(target, null)));
+                items.Add((Path.GetFileNameWithoutExtension(path), () => _ = Projects.OpenRecent(target, null)));
             }
         }
 

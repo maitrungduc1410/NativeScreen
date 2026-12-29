@@ -158,8 +158,17 @@ internal sealed partial class InspectorPanel
             case AnnotationKind.Rectangle:
             case AnnotationKind.Ellipse:
                 Add(ColorRow("Color", item.Color, (a, v) => a.Color = v));
-                Add(Slider("Thickness", () => (Live()?.StrokeRatio ?? 0.007) * 1000, (d, v) => Find(d).StrokeRatio = AnnotationItem.ClampedStroke(v / 1000), 2, 30, 7));
-                Add(Slider("Fill", () => (Live()?.FillOpacity ?? 0) * 100, (d, v) => Find(d).FillOpacity = Math.Clamp(v / 100, 0, 1), 0, 100, 0));
+                if (kind == AnnotationKind.Rectangle)
+                {
+                    Add(Toggle("Highlighter", null, () => Live()?.Highlighter ?? false, (d, v) => Find(d).Highlighter = v));
+                }
+
+                if (!item.IsHighlightBox)
+                {
+                    Add(Slider("Thickness", () => (Live()?.StrokeRatio ?? 0.007) * 1000, (d, v) => Find(d).StrokeRatio = AnnotationItem.ClampedStroke(v / 1000), 2, 30, 7));
+                    Add(Slider("Fill", () => (Live()?.FillOpacity ?? 0) * 100, (d, v) => Find(d).FillOpacity = Math.Clamp(v / 100, 0, 1), 0, 100, 0));
+                }
+
                 if (kind == AnnotationKind.Rectangle)
                 {
                     Add(Slider("Corner radius", () => (Live()?.CornerRatio ?? 0.012) * 1000, (d, v) => Find(d).CornerRatio = AnnotationItem.ClampedCorner(v / 1000), 0, 100, 12));
@@ -247,7 +256,61 @@ internal sealed partial class InspectorPanel
 
         Add(AnimationPicker("Appear", item.Enter, (a, v) => a.Enter = v));
         Add(AnimationPicker("Disappear", item.Exit, (a, v) => a.Exit = v));
-        Add(Slider("Animation length (ms)", () => Live()?.AnimationMs ?? 250, (d, v) => Find(d).AnimationMs = AnnotationItem.ClampedAnimation(v), 0, 1500, 250));
+        UIElement DirectionPicker(string title, AnnotationDirection current, Action<AnnotationItem, AnnotationDirection> set) => Labeled(title, 10, Options(
+            [.. Enum.GetValues<AnnotationDirection>().Select<AnnotationDirection, (string, bool, Action?)>(side =>
+                (side.ToString(), side == current, () => session.UpdateAnnotation(id, a => set(a, side))))]));
+
+        if (item.Enter == AnnotationAnimation.Slide)
+        {
+            Add(DirectionPicker("From", item.EnterFrom, (a, v) => a.EnterFrom = v));
+        }
+
+        if (item.Exit == AnnotationAnimation.Slide)
+        {
+            Add(DirectionPicker("Toward", item.ExitTo, (a, v) => a.ExitTo = v));
+        }
+
+        if (kind == AnnotationKind.Text && (item.Enter == AnnotationAnimation.Typewriter || item.Exit == AnnotationAnimation.Typewriter))
+        {
+            Add(Labeled("Type by", 10, Options(
+                ("Letters", item.TypewriterUnit == AnnotationTypewriterUnit.Character, () => session.UpdateAnnotation(id, a => a.TypewriterUnit = AnnotationTypewriterUnit.Character)),
+                ("Words", item.TypewriterUnit == AnnotationTypewriterUnit.Word, () => session.UpdateAnnotation(id, a => a.TypewriterUnit = AnnotationTypewriterUnit.Word)))));
+        }
+
+        var enters = item.Enter != AnnotationAnimation.None;
+        var exits = item.Exit != AnnotationAnimation.None;
+        if (enters || exits)
+        {
+            if (item.ExitMs is null)
+            {
+                Add(Slider("Animation length (ms)", () => Live()?.AnimationMs ?? 250, (d, v) => Find(d).AnimationMs = AnnotationItem.ClampedAnimation(v), 0, 1500, 250));
+            }
+            else
+            {
+                if (enters)
+                {
+                    Add(Slider("Appear length (ms)", () => Live()?.AnimationMs ?? 250, (d, v) => Find(d).AnimationMs = AnnotationItem.ClampedAnimation(v), 0, 1500, 250));
+                }
+
+                if (exits)
+                {
+                    Add(Slider("Disappear length (ms)", () => Live()?.ResolvedExitMs ?? 250, (d, v) => Find(d).ExitMs = AnnotationItem.ClampedAnimation(v), 0, 1500, 250));
+                }
+            }
+
+            if (enters && exits)
+            {
+                Add(Toggle("Separate lengths", null, () => Live()?.ExitMs is not null, (d, v) =>
+                {
+                    var target = Find(d);
+                    target.ExitMs = v ? target.AnimationMs : null;
+                }));
+            }
+
+            Add(Labeled("Easing", 10, OptionsWrap([.. Enum.GetValues<AnnotationEasing>().Select<AnnotationEasing, (string, bool, Action?)>(easing =>
+                (easing.Title(), easing == item.Easing, () => session.UpdateAnnotation(id, a => a.Easing = easing)))])));
+        }
+
         AddDivider();
         Add(Action("Duplicate", () => session.DuplicateAnnotation(id)));
         Add(Action("Remove annotation", () => session.DeleteAnnotation(id)));

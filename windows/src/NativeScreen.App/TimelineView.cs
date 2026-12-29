@@ -445,6 +445,7 @@ internal sealed class TimelineView
         clipOwners.Clear();
         trimBadges.Clear();
         blockRows.Clear();
+        trackRows.Clear();
         labels.Children.Clear();
         rulerStepSeconds = TimelineRuler.StepSeconds(session.TimelineScaleDurationMs, TrackWidth);
         DrawRuler();
@@ -471,6 +472,39 @@ internal sealed class TimelineView
         if (splitCursor)
         {
             StartWiggle();
+        }
+    }
+
+    private const string ZoomTrackRow = "zoom";
+    private const double RevealMargin = 8;
+
+    /// <summary>Top and height of the rows a segment can be added to, by track id.</summary>
+    private readonly Dictionary<string, (double Top, double Height)> trackRows = [];
+
+    /// <summary>Scrolls just enough to show the selected segment's row, after a paste or an added segment.</summary>
+    public void RevealSelection()
+    {
+        var timeline = session.Document.Timeline;
+        var track = session.SelectedMaskId is { } mask ? timeline.MaskTracks.Find(item => item.Items.Exists(other => other.Id == mask))?.Id
+            : session.SelectedAnnotationId is { } annotation ? timeline.AnnotationTracks.Find(item => item.Items.Exists(other => other.Id == annotation))?.Id
+            : session.SelectedZoomId is not null ? ZoomTrackRow
+            : null;
+        if (track is null || !trackRows.TryGetValue(track, out var row))
+        {
+            return;
+        }
+
+        // The new row counts for the scroll range only once it is laid out.
+        canvas.UpdateLayout();
+        var top = row.Top - RevealMargin;
+        var bottom = row.Top + row.Height + RevealMargin - scroller.ViewportHeight;
+        if (scroller.VerticalOffset > top)
+        {
+            scroller.ChangeView(null, Math.Max(0, top), null, A11y.ReduceMotion);
+        }
+        else if (scroller.VerticalOffset < bottom)
+        {
+            scroller.ChangeView(null, bottom, null, A11y.ReduceMotion);
         }
     }
 
@@ -1191,6 +1225,7 @@ internal sealed class TimelineView
     private double DrawZooms(double y)
     {
         var timeline = session.Document.Timeline;
+        trackRows[ZoomTrackRow] = (y, ZoomRowHeight);
         AddRowTarget(
             y,
             ZoomRowHeight,
@@ -1305,6 +1340,7 @@ internal sealed class TimelineView
         foreach (var track in session.Document.Timeline.AnnotationTracks)
         {
             var trackId = track.Id;
+            trackRows[trackId] = (y, MaskRowHeight);
             AddRowTarget(
                 y,
                 MaskRowHeight,
@@ -1366,6 +1402,7 @@ internal sealed class TimelineView
         foreach (var track in session.Document.Timeline.MaskTracks)
         {
             var trackId = track.Id;
+            trackRows[trackId] = (y, MaskRowHeight);
             AddRowTarget(
                 y,
                 MaskRowHeight,

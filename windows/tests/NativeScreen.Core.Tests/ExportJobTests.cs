@@ -30,4 +30,19 @@ public sealed class ExportJobTests
         var voice = new VoiceoverSegment { Volume = 0.5 };
         Assert.Equal(0.5, AudioMix.VoiceoverGain(voice, 1, false), 6);
     }
+
+    [Fact]
+    public void TheBackgroundAudioSliderShowsWhatTheMixPlays()
+    {
+        var music = new BackgroundMusicConfig();
+        Assert.Equal(0.2, music.Level, 6);
+        music.Volume = 0.8;
+        Assert.Equal(1, music.Level, 6);
+        Assert.Equal(0.8, music.Volume, 6);
+        music.Level = 0.2;
+        Assert.Equal(0.08, music.Volume, 6);
+        music.Level = 1;
+        Assert.Equal(0.4, music.Volume, 6);
+        Assert.DoesNotContain("level", ProjectJson.Serialize(new ProjectDocument()), StringComparison.Ordinal);
+    }
 }

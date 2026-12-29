@@ -8,9 +8,11 @@ internal static class OnnxSessions
     private static bool ForcedCpu => Environment.GetEnvironmentVariable("NS_MODEL_CPU") == "1";
 
     /// <summary>Half the cores, like transcription: inference must not make the machine unusable.</summary>
-    public static InferenceSession Cpu(string path)
+    public static InferenceSession Cpu(string path) => Cpu(path, Math.Max(1, Environment.ProcessorCount / 2));
+
+    public static InferenceSession Cpu(string path, int threads)
     {
-        using var options = new SessionOptions { IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2) };
+        using var options = new SessionOptions { IntraOpNumThreads = threads };
         return new InferenceSession(path, options);
     }
 

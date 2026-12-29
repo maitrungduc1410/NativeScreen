@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -34,6 +35,32 @@ public enum AnnotationAnimation
     [JsonStringEnumMemberName("draw")] Draw,
     [JsonStringEnumMemberName("slide")] Slide,
     [JsonStringEnumMemberName("typewriter")] Typewriter
+}
+
+/// <summary>A side of the frame, for where a slide comes from or goes to.</summary>
+public enum AnnotationDirection
+{
+    [JsonStringEnumMemberName("left")] Left,
+    [JsonStringEnumMemberName("right")] Right,
+    [JsonStringEnumMemberName("top")] Top,
+    [JsonStringEnumMemberName("bottom")] Bottom
+}
+
+/// <summary>The timing curve of the enter and exit animations. `standard` keeps each animation's own curve.</summary>
+public enum AnnotationEasing
+{
+    [JsonStringEnumMemberName("standard")] Standard,
+    [JsonStringEnumMemberName("linear")] Linear,
+    [JsonStringEnumMemberName("smooth")] Smooth,
+    [JsonStringEnumMemberName("easeOut")] EaseOut,
+    [JsonStringEnumMemberName("overshoot")] Overshoot
+}
+
+/// <summary>What a typewriter animation reveals one at a time.</summary>
+public enum AnnotationTypewriterUnit
+{
+    [JsonStringEnumMemberName("character")] Character,
+    [JsonStringEnumMemberName("word")] Word
 }
 
 public enum AnnotationTextBackground
@@ -75,6 +102,37 @@ public static class AnnotationKinds
         AnnotationAnimation.Slide => "Slide",
         _ => "Typewriter"
     };
+
+    /// <summary>The unit offset toward this side (x right, y down).</summary>
+    public static (double X, double Y) Unit(this AnnotationDirection direction) => direction switch
+    {
+        AnnotationDirection.Left => (-1, 0),
+        AnnotationDirection.Right => (1, 0),
+        AnnotationDirection.Top => (0, -1),
+        _ => (0, 1)
+    };
+
+    public static string Title(this AnnotationEasing easing) => easing switch
+    {
+        AnnotationEasing.Standard => "Default",
+        AnnotationEasing.Linear => "Linear",
+        AnnotationEasing.Smooth => "Smooth",
+        AnnotationEasing.EaseOut => "Ease out",
+        _ => "Overshoot"
+    };
+
+    /// <summary>0...1 to 0...1 (`overshoot` passes 1 on the way).</summary>
+    public static double Curve(this AnnotationEasing easing, double t)
+    {
+        const double c1 = 1.70158, c3 = c1 + 1;
+        return easing switch
+        {
+            AnnotationEasing.Linear => t,
+            AnnotationEasing.EaseOut => 1 - Math.Pow(1 - t, 3),
+            AnnotationEasing.Overshoot => 1 + c3 * Math.Pow(t - 1, 3) + c1 * Math.Pow(t - 1, 2),
+            _ => t * t * (3 - 2 * t)
+        };
+    }
 
     public static bool IsOffered(this AnnotationAnimation animation, AnnotationKind kind) => animation switch
     {
@@ -143,6 +201,9 @@ public sealed class AnnotationItem : IJsonOnDeserialized
     public const string DefaultArrowColor = "#FF5A36";
     public const string DefaultTextColor = "#FFFFFF";
     public const string DefaultTextBackgroundColor = "#16161D";
+    /// <summary>A highlight: a rectangle with `Highlighter` on.</summary>
+    public const string DefaultHighlightColor = "#FFD60A";
+    public const double HighlightCornerRatio = 0.004;
     public const double MinDurationMs = 220;
 
     public const double FontSizeMin = 0.015, FontSizeMax = 0.2;
@@ -184,6 +245,10 @@ public sealed class AnnotationItem : IJsonOnDeserialized
 
     public List<Point01> Points01 { get; set; } = [];
     public List<double> PointTimesMs { get; set; } = [];
+    /// <summary>
+    /// A pen stroke drawn as a wide, see-through marker, or a rectangle drawn as a see-through band with no outline that sweeps
+    /// on from its left edge.
+    /// </summary>
     public bool Highlighter { get; set; }
     public List<int> StrokeStarts { get; set; } = [];
 
@@ -196,8 +261,32 @@ public sealed class AnnotationItem : IJsonOnDeserialized
 
     public AnnotationAnimation Enter { get; set; } = AnnotationAnimation.Fade;
     public AnnotationAnimation Exit { get; set; } = AnnotationAnimation.Fade;
+    /// <summary>Length of the enter animation, and of the exit one when `ExitMs` is null.</summary>
     public double AnimationMs { get; set; } = 250;
+    public double? ExitMs { get; set; }
+
+    /// <summary>Where a `slide` enters from and leaves toward.</summary>
+    [JsonConverter(typeof(LenientEnumConverter<AnnotationDirection>))]
+    public AnnotationDirection EnterFrom { get; set; } = AnnotationDirection.Left;
+
+    [JsonConverter(typeof(ExitDirectionConverter))]
+    public AnnotationDirection ExitTo { get; set; } = AnnotationDirection.Right;
+
+    [JsonConverter(typeof(LenientEnumConverter<AnnotationEasing>))]
+    public AnnotationEasing Easing { get; set; }
+
+    [JsonConverter(typeof(LenientEnumConverter<AnnotationTypewriterUnit>))]
+    public AnnotationTypewriterUnit TypewriterUnit { get; set; }
+
     public bool Disabled { get; set; }
+
+    [JsonIgnore]
+    public double ResolvedExitMs => ExitMs ?? AnimationMs;
+
+    [JsonIgnore]
+    public bool IsHighlightBox => Kind == AnnotationKind.Rectangle && Highlighter;
+
+    private sealed class ExitDirectionConverter() : LenientEnumConverter<AnnotationDirection>(AnnotationDirection.Right);
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
@@ -245,6 +334,7 @@ public sealed class AnnotationItem : IJsonOnDeserialized
         FillOpacity = Math.Clamp(FillOpacity, 0, 1);
         CornerRatio = ClampedCorner(CornerRatio);
         AnimationMs = ClampedAnimation(AnimationMs);
+        ExitMs = ExitMs is { } exit ? ClampedAnimation(exit) : null;
         Keyframes.Sort((a, b) => a.SourceMs.CompareTo(b.SourceMs));
         // Times are only used when there is one per point.
         if (PointTimesMs.Count != Points01.Count)
@@ -258,24 +348,25 @@ public sealed class AnnotationItem : IJsonOnDeserialized
 
     public AnnotationItem Copy() => ProjectJson.Clone(this);
 
-    /// <summary>The enter and exit animations at `sourceMs`. Each lasts `animationMs`, capped at half the item.</summary>
+    /// <summary>
+    /// The enter and exit animations at `sourceMs`. When together they are longer than the item, both shrink in proportion so
+    /// they never overlap (with one length, each is capped at half the item).
+    /// </summary>
     public AnnotationAnimationState AnimationState(double sourceMs)
     {
         var duration = Math.Max(1, SourceEndMs - SourceStartMs);
-        var span = Math.Min(AnimationMs, duration * 0.5);
+        var fit = Math.Min(1, duration / Math.Max(1, AnimationMs + ResolvedExitMs));
+        var enterSpan = AnimationMs * fit;
+        var exitSpan = ResolvedExitMs * fit;
         var state = AnnotationAnimationState.Rest;
-        if (span <= 0.5)
-        {
-            return state;
-        }
+        var custom = Easing != AnnotationEasing.Standard;
 
         static double Smooth(double t) => t * t * (3 - 2 * t);
         static double EaseOutCubic(double t) => 1 - Math.Pow(1 - t, 3);
-        static double EaseOutBack(double t)
-        {
-            const double c1 = 1.70158, c3 = c1 + 1;
-            return 1 + c3 * Math.Pow(t - 1, 3) + c1 * Math.Pow(t - 1, 2);
-        }
+        static double EaseOutBack(double t) => AnnotationEasing.Overshoot.Curve(t);
+
+        // Fades never overshoot.
+        double Fade(double t) => custom ? Math.Clamp(Easing.Curve(t), 0, 1) : Smooth(t);
 
         void Apply(AnnotationAnimation animation, double p, bool entering)
         {
@@ -289,15 +380,15 @@ public sealed class AnnotationItem : IJsonOnDeserialized
                 case AnnotationAnimation.None:
                     return;
                 case AnnotationAnimation.Fade:
-                    state.Opacity *= Smooth(p);
+                    state.Opacity *= Fade(p);
                     break;
                 case AnnotationAnimation.Pop:
-                    state.Opacity *= Smooth(Math.Min(1, p * 1.6));
-                    state.Scale *= 0.6 + 0.4 * (entering ? EaseOutBack(p) : Smooth(p));
+                    state.Opacity *= Fade(Math.Min(1, p * 1.6));
+                    state.Scale *= 0.6 + 0.4 * (custom ? Easing.Curve(p) : entering ? EaseOutBack(p) : Smooth(p));
                     break;
                 case AnnotationAnimation.Rise:
-                    state.Opacity *= Smooth(p);
-                    state.OffsetY += (entering ? 1 : -1) * 0.035 * (1 - EaseOutCubic(p));
+                    state.Opacity *= Fade(p);
+                    state.OffsetY += (entering ? 1 : -1) * 0.035 * (1 - (custom ? Easing.Curve(p) : EaseOutCubic(p)));
                     break;
                 case AnnotationAnimation.Draw:
                     if (Kind == AnnotationKind.Pen && entering && PointTimesMs.Count > 0 && PointTimesMs[^1] > 1)
@@ -307,26 +398,32 @@ public sealed class AnnotationItem : IJsonOnDeserialized
                     }
                     else if (Kind.SupportsDrawOn())
                     {
-                        state.DrawProgress = Math.Min(state.DrawProgress, Smooth(p));
+                        state.DrawProgress = Math.Min(state.DrawProgress, Fade(p));
                     }
                     else
                     {
-                        state.Opacity *= Smooth(p);
+                        state.Opacity *= Fade(p);
                     }
 
                     break;
                 case AnnotationAnimation.Slide:
-                    state.Opacity *= Smooth(p);
-                    state.OffsetX += (entering ? -1 : 1) * 0.06 * (1 - EaseOutCubic(p));
+                {
+                    state.Opacity *= Fade(p);
+                    var (x, y) = (entering ? EnterFrom : ExitTo).Unit();
+                    var away = 0.06 * (1 - (custom ? Easing.Curve(p) : EaseOutCubic(p)));
+                    state.OffsetX += x * away;
+                    state.OffsetY += y * away;
                     break;
+                }
+
                 case AnnotationAnimation.Typewriter:
                     if (Kind == AnnotationKind.Text)
                     {
-                        state.Reveal = Math.Min(state.Reveal, p);
+                        state.Reveal = Math.Min(state.Reveal, custom ? Fade(p) : p);
                     }
                     else
                     {
-                        state.Opacity *= Smooth(p);
+                        state.Opacity *= Fade(p);
                     }
 
                     break;
@@ -339,13 +436,55 @@ public sealed class AnnotationItem : IJsonOnDeserialized
         {
             Apply(Enter, 0, true);
         }
-        else
+        else if (enterSpan > 0.5)
         {
-            Apply(Enter, Math.Clamp((sourceMs - SourceStartMs) / span, 0, 1), true);
+            Apply(Enter, Math.Clamp((sourceMs - SourceStartMs) / enterSpan, 0, 1), true);
         }
 
-        Apply(Exit, Math.Clamp((SourceEndMs - sourceMs) / span, 0, 1), false);
+        if (exitSpan > 0.5)
+        {
+            Apply(Exit, Math.Clamp((SourceEndMs - sourceMs) / exitSpan, 0, 1), false);
+        }
+
         return state;
+    }
+
+    /// <summary>
+    /// How many characters (as the user sees them) of `Text` show at `reveal` (0...1) of a typewriter, or null when all do. By
+    /// word, a word appears whole, with the spaces before it.
+    /// </summary>
+    public int? VisibleCharacterCount(double reveal)
+    {
+        if (reveal >= 0.999)
+        {
+            return null;
+        }
+
+        var starts = StringInfo.ParseCombiningCharacters(Text);
+        if (TypewriterUnit == AnnotationTypewriterUnit.Word)
+        {
+            // The end of each word, in characters.
+            var ends = new List<int>();
+            var inWord = false;
+            for (var index = 0; index < starts.Length; index++)
+            {
+                var blank = char.IsWhiteSpace(Text[starts[index]]);
+                inWord |= !blank;
+                if (inWord && (blank || index == starts.Length - 1))
+                {
+                    ends.Add(blank ? index : index + 1);
+                    inWord = false;
+                }
+            }
+
+            if (ends.Count > 0)
+            {
+                var words = (int)Math.Ceiling(ends.Count * reveal);
+                return words <= 0 ? 0 : ends[Math.Min(words, ends.Count) - 1];
+            }
+        }
+
+        return (int)Math.Ceiling(starts.Length * reveal);
     }
 
     /// <summary>This item's geometry as a keyframe at `sourceMs`.</summary>
@@ -543,6 +682,13 @@ public sealed class AnnotationStyle
     public AnnotationAnimation Exit { get; set; } = AnnotationAnimation.Fade;
     public double AnimationMs { get; set; } = 250;
 
+    // Null in styles saved before these existed: those leave the item's own.
+    public double? ExitMs { get; set; }
+    public AnnotationDirection? EnterFrom { get; set; }
+    public AnnotationDirection? ExitTo { get; set; }
+    public AnnotationEasing? Easing { get; set; }
+    public AnnotationTypewriterUnit? TypewriterUnit { get; set; }
+
     /// <summary>The look of `item`, to save as a style.</summary>
     public static AnnotationStyle From(string name, AnnotationItem item) => new()
     {
@@ -556,7 +702,12 @@ public sealed class AnnotationStyle
         CornerRatio = item.CornerRatio,
         Enter = item.Enter,
         Exit = item.Exit,
-        AnimationMs = item.AnimationMs
+        AnimationMs = item.AnimationMs,
+        ExitMs = item.ExitMs,
+        EnterFrom = item.EnterFrom,
+        ExitTo = item.ExitTo,
+        Easing = item.Easing,
+        TypewriterUnit = item.TypewriterUnit
     };
 
     /// <summary>Sets the look and keeps what the item is and where it is. An animation the kind cannot play is left as it was.</summary>
@@ -588,6 +739,11 @@ public sealed class AnnotationStyle
         }
 
         item.AnimationMs = AnnotationItem.ClampedAnimation(AnimationMs);
+        item.ExitMs = ExitMs is { } exit ? AnnotationItem.ClampedAnimation(exit) : null;
+        item.EnterFrom = EnterFrom ?? item.EnterFrom;
+        item.ExitTo = ExitTo ?? item.ExitTo;
+        item.Easing = Easing ?? item.Easing;
+        item.TypewriterUnit = TypewriterUnit ?? item.TypewriterUnit;
     }
 
     public static IReadOnlyList<AnnotationStyle> BuiltIn { get; } =

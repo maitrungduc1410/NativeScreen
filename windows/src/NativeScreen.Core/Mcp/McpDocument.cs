@@ -305,6 +305,9 @@ public static class McpDocument
         ["timeline.annotationTracks[].items[].kind"] = Values<AnnotationKind>(),
         ["timeline.annotationTracks[].items[].anchor"] = Values<AnnotationAnchor>(),
         ["timeline.annotationTracks[].items[].enter and .exit"] = Values<AnnotationAnimation>(),
+        ["timeline.annotationTracks[].items[].enterFrom and .exitTo"] = Values<AnnotationDirection>(),
+        ["timeline.annotationTracks[].items[].easing"] = Values<AnnotationEasing>(),
+        ["timeline.annotationTracks[].items[].typewriterUnit"] = Values<AnnotationTypewriterUnit>(),
         ["timeline.annotationTracks[].items[].textBackground"] = Values<AnnotationTextBackground>(),
         ["timeline.cameraLayouts[].layoutType"] = Values<CameraTimelineLayoutType>(),
         ["timeline.voiceovers[].attachMode"] = Values<VoiceoverAttachMode>()

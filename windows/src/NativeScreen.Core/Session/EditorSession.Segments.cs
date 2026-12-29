@@ -71,10 +71,19 @@ public sealed partial class EditorSession
             CornerRadius = 12,
             Keyframes = [new MaskKeyframe { SourceMs = start, Rect01 = rect.Clamped() }]
         };
+        InsertMaskOnFreeTrack(item);
+    }
+
+    /// <summary>
+    /// Puts a mask on the first track where it overlaps nothing (showing that track), or on a new one, then selects it and
+    /// brings its row into view. Items on one mask track never overlap (spec/06 ADR-123).
+    /// </summary>
+    private void InsertMaskOnFreeTrack(MaskItem item)
+    {
         Mutate(document =>
         {
             var tracks = document.Timeline.MaskTracks;
-            var free = tracks.Find(track => !track.Items.Exists(other => !(end <= other.SourceStartMs + 30 || start >= other.SourceEndMs - 30)));
+            var free = tracks.Find(track => !track.Items.Exists(other => !(item.SourceEndMs <= other.SourceStartMs + 30 || item.SourceStartMs >= other.SourceEndMs - 30)));
             if (free is null)
             {
                 free = new MaskTrack { Id = NewId(), Name = tracks.Count == 0 ? "Masks" : $"Masks {tracks.Count + 1}" };
@@ -86,7 +95,11 @@ public sealed partial class EditorSession
             free.Items.Sort((a, b) => a.SourceStartMs.CompareTo(b.SourceStartMs));
         });
         SelectMask(item.Id);
+        RevealSelectionRequested?.Invoke();
     }
+
+    /// <summary>A segment was added at the playhead: its row may be scrolled out of view (spec/06 ADR-124).</summary>
+    public event Action? RevealSelectionRequested;
 
     public ClipSlice? ActiveSlice => Mapper.SourceTime(PlayheadTimelineMs).Slice;
 
@@ -470,6 +483,7 @@ public sealed partial class EditorSession
                     document.Timeline.Zooms.Sort((a, b) => a.SourceStartMs.CompareTo(b.SourceStartMs));
                 });
                 SelectZoom(pasted.Id);
+                RevealSelectionRequested?.Invoke();
             }
 
             ToastRequested?.Invoke("Zoom range settings pasted");
@@ -481,16 +495,13 @@ public sealed partial class EditorSession
             pasted.Id = NewId();
             pasted.SourceStartMs = Math.Min(Math.Max(0, at), Math.Max(0, SourceDurationMs - 300));
             pasted.SourceEndMs = Math.Min(SourceDurationMs, pasted.SourceStartMs + length);
-            Mutate(document =>
+            // The motion moves with the mask.
+            foreach (var keyframe in pasted.Keyframes)
             {
-                if (document.Timeline.MaskTracks.Count == 0)
-                {
-                    document.Timeline.MaskTracks.Add(new MaskTrack { Id = NewId(), Name = "Masks" });
-                }
+                keyframe.SourceMs += pasted.SourceStartMs - mask.SourceStartMs;
+            }
 
-                document.Timeline.MaskTracks[0].Items.Add(pasted);
-            });
-            SelectMask(pasted.Id);
+            InsertMaskOnFreeTrack(pasted);
             ToastRequested?.Invoke("Mask settings pasted");
         }
     }

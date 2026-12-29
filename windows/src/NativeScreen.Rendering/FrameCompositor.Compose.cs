@@ -40,6 +40,10 @@ public sealed class ComposeRequest
     public string? HiddenAnnotationId { get; init; }
     /// <summary>A camera-only recording: the screen source is the camera movie, styled as the camera (spec/06 ADR-77).</summary>
     public bool CameraOnly { get; init; }
+    /// <summary>What Hide sensitive data and Hide faces cover in the screen video (spec/06 ADR-127).</summary>
+    public PrivateCover? PrivateCover { get; init; }
+    /// <summary>The time of the screen video's frame, when it is known apart from `ScreenFrame`.</summary>
+    public double? ScreenFrameMs { get; init; }
 
     /// <summary>The same frame at another edited time, for the live preview clock.</summary>
     public ComposeRequest AtTimeline(double timelineMs) => new()
@@ -65,7 +69,9 @@ public sealed class ComposeRequest
         FaceTrack = FaceTrack,
         PersonMasks = PersonMasks,
         HiddenAnnotationId = HiddenAnnotationId,
-        CameraOnly = CameraOnly
+        CameraOnly = CameraOnly,
+        PrivateCover = PrivateCover,
+        ScreenFrameMs = ScreenFrameMs
     };
 }
 
@@ -85,7 +91,9 @@ public sealed partial class FrameCompositor
     private long composeCount;
     private VideoFrame? downscaledFrame;
     private double downscaledRatio;
+    private (int X, int Y, int Width, int Height) downscaledPart;
     private ID3D11SamplerState? linearClamp;
+    private ID3D11RasterizerState? scissored;
     private ID3D11Buffer? quadConstants;
     private ID3D11Buffer? blurConstants;
     private ID3D11Buffer? maskConstants;
@@ -193,6 +201,8 @@ public sealed partial class FrameCompositor
             PersonMasks = request.PersonMasks,
             HiddenAnnotationId = request.HiddenAnnotationId,
             CameraOnly = request.CameraOnly,
+            PrivateCover = request.PrivateCover,
+            ScreenFrameMs = screen?.PresentationMs ?? request.ScreenFrameMs,
             WebcamFrame = webcam ?? request.WebcamFrame,
             ScreenFrame = screen ?? request.ScreenFrame,
             Screen = screen is null ? request.Screen : Nv12View("video-screen", screen),
@@ -212,6 +222,7 @@ public sealed partial class FrameCompositor
         }
 
         var device = _graphics.Device;
+        scissored = device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid) { ScissorEnable = true });
         linearClamp = device.CreateSamplerState(new SamplerDescription
         {
             Filter = Filter.MinMagMipLinear,
@@ -434,9 +445,20 @@ public sealed partial class FrameCompositor
             }
         }
 
-        if (active.Count == 0)
+        // The video frame on screen can be older than the time asked for, and what is covered has to fit the frame.
+        var frameMs = request.ScreenFrameMs ?? request.ScreenFrame?.PresentationMs ?? request.SourceMs;
+        var faces = request.PrivateCover?.FacesAt(frameMs) ?? [];
+        var text = request.PrivateCover?.TextAt(frameMs) ?? [];
+        if (active.Count == 0 && faces.Count == 0 && text.Count == 0)
         {
             return (request.Screen, width, height);
+        }
+
+        if (request.CameraOnly && !request.Document.Camera.Mirror)
+        {
+            // This picture is already turned around, and the scan saw the video as it was recorded.
+            static PrivateBox Turned(PrivateBox box) => box with { X = 1 - box.MaxX };
+            (faces, text) = (faces.ConvertAll(Turned), text.ConvertAll(Turned));
         }
 
         var context = _graphics.Context;
@@ -445,6 +467,8 @@ public sealed partial class FrameCompositor
         BindTarget(current);
         context.OMSetBlendState(null);
         DrawQuad(request.Screen, Identity(width, height), default, 0, 1);
+        CoverPrivate(current, faces, areCircles: true);
+        CoverPrivate(current, text, areCircles: false);
         foreach (var mask in active)
         {
             var r = mask.InterpolatedRect(request.SourceMs);
@@ -486,6 +510,68 @@ public sealed partial class FrameCompositor
 
         context.UnsetRenderTargets();
         return (current.View, width, height);
+    }
+
+    /// <summary>
+    /// A page of settings has dozens of boxes, so the picture is blurred once, around all of them, and shows through each
+    /// (coverPrivateRegions on macOS).
+    /// </summary>
+    private void CoverPrivate(RenderLayer screen, List<PrivateBox> boxes, bool areCircles)
+    {
+        var shapes = new List<(Vector4 Rect, float Corner)>();
+        var (left, top, right, bottom, tallest) = ((double)screen.Width, (double)screen.Height, 0.0, 0.0, 0.0);
+        foreach (var box in boxes)
+        {
+            var (x, y, maxX, maxY) = (box.X * screen.Width, box.Y * screen.Height, box.MaxX * screen.Width, box.MaxY * screen.Height);
+            // Circles glide by less than a pixel per frame, so they are not rounded to whole pixels.
+            if (!areCircles)
+            {
+                (x, y, maxX, maxY) = (Math.Max(0, Math.Floor(x)), Math.Max(0, Math.Floor(y)), Math.Min(screen.Width, Math.Ceiling(maxX)), Math.Min(screen.Height, Math.Ceiling(maxY)));
+            }
+
+            var (visibleLeft, visibleTop, visibleRight, visibleBottom) = (Math.Max(0, x), Math.Max(0, y), Math.Min(screen.Width, maxX), Math.Min(screen.Height, maxY));
+            if (visibleRight - visibleLeft <= 1 || visibleBottom - visibleTop <= 1)
+            {
+                continue;
+            }
+
+            var corner = areCircles ? (maxY - y) / 2 : Math.Min(Math.Min(maxX - x, maxY - y) / 2, 8 * screen.Height / 900.0);
+            shapes.Add((new Vector4((float)x, (float)y, (float)(maxX - x), (float)(maxY - y)), (float)corner));
+            (left, top, right, bottom) = (Math.Min(left, visibleLeft), Math.Min(top, visibleTop), Math.Max(right, visibleRight), Math.Max(bottom, visibleBottom));
+            tallest = Math.Max(tallest, visibleBottom - visibleTop);
+        }
+
+        if (shapes.Count == 0)
+        {
+            return;
+        }
+
+        // Strong enough that the largest thing covered cannot be read, also a heading. A face keeps a hint of its colors, which
+        // looks less like a hole in the picture.
+        var sigma = areCircles ? Math.Clamp(tallest * 0.16, 12, 160) : Math.Clamp(tallest * 0.6, 40, 160);
+        var context = _graphics.Context;
+        var quarter = Layer("mask-quarter", Math.Max(1, screen.Width / 4), Math.Max(1, screen.Height / 4));
+        // Only the part that is needed, for all three passes: their cost is the number of pixels.
+        context.RSSetState(scissored);
+        var margin = sigma * 3 + 8;
+        Scissor((left - margin) / 4, (top - margin) / 4, (right + margin) / 4, (bottom + margin) / 4);
+        BindTarget(quarter);
+        context.OMSetBlendState(null);
+        DrawQuad(screen.View, Identity(quarter.Width, quarter.Height), default, 0, 1);
+        Blur(quarter, sigma * 0.25);
+        BindTarget(screen);
+        context.OMSetBlendState(_sourceOver);
+        foreach (var (rect, corner) in shapes)
+        {
+            Scissor(rect.X - 1, rect.Y - 1, rect.X + rect.Z + 1, rect.Y + rect.W + 1);
+            DrawQuad(quarter.View, Identity(screen.Width, screen.Height), rect, corner, 1);
+        }
+
+        context.OMSetBlendState(null);
+        context.RSSetState(null);
+
+        void Scissor(double x, double y, double maxX, double maxY) =>
+            context.RSSetScissorRect((int)Math.Max(0, Math.Floor(x)), (int)Math.Max(0, Math.Floor(y)), (int)Math.Ceiling(Math.Max(0, maxX) - Math.Max(0, Math.Floor(x))), (int)Math.Ceiling(Math.Max(0, maxY) - Math.Max(0, Math.Floor(y))));
     }
 
     private void Effect(RenderLayer from, RenderLayer to, Vector4 rect, float corner, float cell, float keep, int mode)
@@ -648,36 +734,65 @@ public sealed partial class FrameCompositor
         var crop = request.Document.Canvas.CropRect01;
         var scaleX = screen.Width / Math.Max(1, width * crop.Width);
         var scaleY = screen.Height / Math.Max(1, height * crop.Height);
-        if (allowDownscale && Math.Abs(scaleX - scaleY) < 0.002 && scaleX < 0.99 && crop is { X: 0, Y: 0, Width: 1, Height: 1 })
+        // The part of the texture drawn, in shares of it.
+        var (partX, partY, partWidth, partHeight) = (crop.X, crop.Y, crop.Width, crop.Height);
+        if (allowDownscale && Math.Abs(scaleX - scaleY) < 0.002 && scaleX < 0.99)
         {
+            // Whole pixels around the crop, so cutting it out copies them unchanged (spec/06 ADR-129).
+            var left = Math.Clamp((int)Math.Floor(crop.X * width + 0.001), 0, width - 1);
+            var top = Math.Clamp((int)Math.Floor(crop.Y * height + 0.001), 0, height - 1);
+            var pixels = (
+                X: left,
+                Y: top,
+                Width: Math.Clamp((int)Math.Ceiling((crop.X + crop.Width) * width - 0.001) - left, 1, width - left),
+                Height: Math.Clamp((int)Math.Ceiling((crop.Y + crop.Height) * height - 0.001) - top, 1, height - top));
+
             // Only the plain recording can be reused: masks change with the time, not with the video frame.
-            view = Downscaled(view, width, height, scaleX, ReferenceEquals(view, request.Screen) ? request.ScreenFrame : null);
+            view = Downscaled(view, width, height, pixels, scaleX, ReferenceEquals(view, request.Screen) ? request.ScreenFrame : null);
             RebindPipeline(target);
+            (partX, partY) = ((crop.X * width - pixels.X) / pixels.Width, (crop.Y * height - pixels.Y) / pixels.Height);
+            (partWidth, partHeight) = (crop.Width * width / pixels.Width, crop.Height * height / pixels.Height);
         }
+
         var map = new QuadMap(
-            new Vector4((float)(crop.Width / screen.Width), 0, (float)(crop.X - screen.X * crop.Width / screen.Width), 0),
-            new Vector4(0, (float)(crop.Height / screen.Height), (float)(crop.Y - screen.Y * crop.Height / screen.Height), 0));
+            new Vector4((float)(partWidth / screen.Width), 0, (float)(partX - screen.X * partWidth / screen.Width), 0),
+            new Vector4(0, (float)(partHeight / screen.Height), (float)(partY - screen.Y * partHeight / screen.Height), 0));
         context.OMSetBlendState(_sourceOver);
         DrawQuad(view, map, rect, (float)radius, 1);
     }
 
     // Separable Lanczos into a layer of the scaled size. The shader reads whole texels, so the quad after it maps 1:1 in uv.
     // A display can draw several times per video frame, and a still screen has seconds between frames (spec/06 ADR-66).
-    private ID3D11ShaderResourceView Downscaled(ID3D11ShaderResourceView view, int width, int height, double ratio, VideoFrame? frame)
+    private ID3D11ShaderResourceView Downscaled(ID3D11ShaderResourceView view, int width, int height, (int X, int Y, int Width, int Height) part, double ratio, VideoFrame? frame)
     {
-        var scaledWidth = Math.Max(1, (int)Math.Round(width * ratio));
-        var scaledHeight = Math.Max(1, (int)Math.Round(height * ratio));
-        var horizontal = Layer("lanczos-h", scaledWidth, height);
+        var scaledWidth = Math.Max(1, (int)Math.Round(part.Width * ratio));
+        var scaledHeight = Math.Max(1, (int)Math.Round(part.Height * ratio));
+        var horizontal = Layer("lanczos-h", scaledWidth, part.Height);
         var vertical = Layer("lanczos-v", scaledWidth, scaledHeight);
-        if (frame is not null && ReferenceEquals(frame, downscaledFrame) && ratio == downscaledRatio)
+        if (frame is not null && ReferenceEquals(frame, downscaledFrame) && ratio == downscaledRatio && part == downscaledPart)
         {
             return vertical.View;
         }
 
         downscaledFrame = frame;
         downscaledRatio = ratio;
+        downscaledPart = part;
         var context = _graphics.Context;
         context.OMSetBlendState(null);
+        if (part.Width != width || part.Height != height)
+        {
+            // The filter reads whole texels up to the texture's edge, so the crop gets a texture of its own.
+            var cut = Layer("lanczos-crop", part.Width, part.Height);
+            BindTarget(cut);
+            DrawQuad(
+                view,
+                new QuadMap(new Vector4(1f / width, 0, (float)part.X / width, 0), new Vector4(0, 1f / height, (float)part.Y / height, 0)),
+                new Vector4(0, 0, part.Width, part.Height),
+                0,
+                1);
+            view = cut.View;
+        }
+
         context.PSSetShader(_lanczos);
         BindTarget(horizontal);
         context.PSSetShaderResource(0, view);
@@ -1022,12 +1137,12 @@ public sealed partial class FrameCompositor
         return output;
     }
 
-    private void DrawQuad(ID3D11ShaderResourceView view, QuadMap map, Vector4 clip, float clipRadius, float opacity, bool blackSilhouette = false, Vector4 fold = default)
+    private void DrawQuad(ID3D11ShaderResourceView view, QuadMap map, Vector4 clip, float clipRadius, float opacity, bool blackSilhouette = false, Vector4 fold = default, Vector4 sweep = default)
     {
         var context = _graphics.Context;
         context.PSSetShader(_quad);
         context.PSSetShaderResource(0, view);
-        context.UpdateSubresource(new QuadConstants(map.U, map.V, clip, clipRadius, opacity, new Vector2(blackSilhouette ? 1 : 0, 0), fold), quadConstants!);
+        context.UpdateSubresource(new QuadConstants(map.U, map.V, clip, clipRadius, opacity, new Vector2(blackSilhouette ? 1 : 0, 0), fold, sweep), quadConstants!);
         context.PSSetConstantBuffer(0, quadConstants);
         context.Draw(3, 0);
         context.PSSetShaderResource(0, null!);
@@ -1070,7 +1185,7 @@ public sealed partial class FrameCompositor
     private readonly record struct BoxConstants(Vector4 Rect, float Radius, float RingWidth, Vector2 Pad, Vector4 Color);
 
     [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct QuadConstants(Vector4 MapU, Vector4 MapV, Vector4 Clip, float ClipRadius, float Opacity, Vector2 Pad, Vector4 Fold);
+    private readonly record struct QuadConstants(Vector4 MapU, Vector4 MapV, Vector4 Clip, float ClipRadius, float Opacity, Vector2 Pad, Vector4 Fold, Vector4 Sweep);
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct BlurConstants(Vector2 TexelStep, float Sigma, float Pad);

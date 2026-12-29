@@ -28,6 +28,12 @@ public sealed class LoadedProject
             : new RecordingMetadata { DurationMs = Document.Timeline.Slices.Count == 0 ? 10000 : Document.Timeline.Slices.Max(slice => slice.SourceEndMs) };
 
         Document.Timeline.Zooms = AutoZoomClusterGenerator.NormalizeNonOverlappingZooms(Document.Timeline.Zooms, Metadata.DurationMs);
+        // Private data and faces were masks on the timeline once (spec/06 ADR-127).
+        foreach (var track in Document.Timeline.MaskTracks)
+        {
+            track.Items.RemoveAll(item => item.IsAutoSensitiveMask || item.IsAutoFaceMask);
+        }
+
         Document.Timeline.MaskTracks.RemoveAll(track => track.Items.Count == 0);
         // Items on an annotation track must not overlap, or dragging one pushes it away. Older live drawings could.
         AnnotationTrack.RepackOverlapping(Document.Timeline.AnnotationTracks);
