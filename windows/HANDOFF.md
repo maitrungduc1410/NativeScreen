@@ -27,6 +27,23 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-30, A zoom at 100% shows the background (issue #9)
+
+### Writer
+- **Why:** issue #9, reporter on Windows: with "Zoom level" at its lowest, 100%, the picture moves toward the cursor and the background
+  shows at the edges. It has to look like no zoom at all.
+- **macOS source:** `Engine/SpringTrajectorySolver.swift`, where the target rect is clamped.
+- **To port:** `Motion/SpringTrajectorySolver.cs:889`, remove `&& targetScale > 1.0001` from the condition of the target clamp. Leave the
+  same condition on `solvedScale` (line 937): it lets the way out of a zoom settle without a jump.
+- **Built on macOS:** both schemes, `--verify-motion` 161 checks passed. Zooms above 100% did not change.
+- **How to verify:** port the check "a zoom at 100% keeps the picture in place" from `MotionRegressionChecks.swift` (Auto and Manual, with
+  and without `Instant animation`). Then add a zoom with the cursor near a corner and drag "Zoom level" to 100%: no background, the
+  picture as before the zoom. At 110% and 180% as before.
+- **Risks / unsure:** the Windows code was only read, not run. The conformance fixtures did not change
+  on macOS, so they do not cover this case.
+
+### Verifier (Windows)
+
 ## 2026-12-30, Original export size and the explanation of a size (ADR-134)
 
 ### Writer

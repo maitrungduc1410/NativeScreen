@@ -115,6 +115,21 @@ enum MotionRegressionChecks {
         let hiddenZoom = solver(cropDoc, stationary).evaluate(atTimelineMs: 1000).camera
         try check("hidden zoom track disables screen and lens", hiddenZoom.scale == 1 && hiddenZoom.loupePresence01 == 0)
 
+        // Issue #9: a zoom at 100% moved the picture toward the cursor and showed the background.
+        for mode in [ZoomMode.followCursor, .manual] {
+            for isInstant in [false, true] {
+                var restDoc = document()
+                restDoc.timeline.zooms = [ZoomBlock(sourceStartMs: 500, sourceEndMs: 4000, scale: 1, mode: mode,
+                                                    manualCenter01: Point01(x: 0.7, y: 0.4), instantAnimation: isInstant)]
+                let rest = solver(restDoc, stationary)
+                let isStill = stride(from: 0.0, through: 6000, by: 50).allSatisfy {
+                    let camera = rest.evaluate(atTimelineMs: $0).camera
+                    return camera.scale == 1 && abs(camera.center01.x - 0.5) < 1e-9 && abs(camera.center01.y - 0.5) < 1e-9
+                }
+                try check("a zoom at 100% keeps the picture in place (\(mode), instant \(isInstant))", isStill)
+            }
+        }
+
         let cursor = (0...720).map { i in
             CursorSampleEvent(t: Double(i) * 1000 / 120, x: 0.1 + Double(i) / 900, y: 0.3 + Double(i) / 1800)
         }

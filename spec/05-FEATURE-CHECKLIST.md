@@ -167,6 +167,7 @@
   - [x] Edit by transcript screenshot (a voice take on the demo page, `tools/demo-driver/takes/transcript.json`).
   - [x] AI agent demo video (a real agent session next to the editor, area recording, private text masked).
   - [x] Windows editor screenshot.
+- [x] **Fix (macOS):** a zoom at 100% moved the picture toward the cursor and showed the background; it now looks like no zoom (`spec/03` §3.3).
 - [x] **Fix:** MCP tools reject unknown arguments and enforce `required` (`spec/06` ADR-52).
 - [x] **Fix:** a mask added inside a zoom appeared away from the drag; masks are now created and edited under the zoom on screen (`spec/06` ADR-55).
 - [x] Solid masks have a color: swatch picker and hex field in the mask inspector (`solidColor`, optional).

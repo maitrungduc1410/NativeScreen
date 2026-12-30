@@ -126,7 +126,7 @@ If camera center $(c_x, c_y)$ and zoom scale $Z$ were animated by independent sp
 Instead, NativeScreen solves the camera trajectory in **Normalized Screen-Rectangle Space** $(x_{\text{rect}}, y_{\text{rect}}, w_{\text{rect}})$:
 1. In normalized unzoomed screen coordinates where the full screen is $[0, 0, 1, 1]$:
    - Unzoomed state ($Z = 1$): $w_{\text{target}} = 1.0,\; x_{\text{target}} = 0.0,\; y_{\text{target}} = 0.0$.
-   - Zoomed state at scale $Z > 1$ focused on $(f_x, f_y)$ with boundary clamping (`avoidEmptyBoundsWhenZooming`):
+   - Inside a zoom at scale $Z \ge 1$ (at $Z = 1$ the clamp gives the unzoomed state) focused on $(f_x, f_y)$ with boundary clamping (`avoidEmptyBoundsWhenZooming`):
      $$w_{\text{target}} = Z$$
      $$x_{\text{target}} = \text{clamp}(0.5 - f_x \cdot Z,\; 1.0 - Z,\; 0.0)$$
      $$y_{\text{target}} = \text{clamp}(0.5 - f_y \cdot Z,\; 1.0 - Z,\; 0.0)$$

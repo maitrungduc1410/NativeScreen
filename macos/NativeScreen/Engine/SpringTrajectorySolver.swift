@@ -564,7 +564,8 @@ public struct SpringTrajectorySolver: Sendable {
             var targetRectX = 0.5 - targetFocusX * targetScale
             var targetRectY = 0.5 - targetFocusY * targetScale
 
-            if !isLoupeActiveNow && avoidEmptyBounds && targetScale > 1.0001 {
+            // Also at 100%, where the only position without an empty edge is the unzoomed one.
+            if !isLoupeActiveNow && avoidEmptyBounds {
                 let minOrigin = 1.0 - targetScale
                 targetRectX = min(0.0, max(minOrigin, targetRectX))
                 targetRectY = min(0.0, max(minOrigin, targetRectY))
