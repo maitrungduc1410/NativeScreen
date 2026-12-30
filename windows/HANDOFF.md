@@ -100,6 +100,11 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
   Clipboard buttons are a little wider, their text was cut off in Russian.
 - **Not checked:** an Intel or NVIDIA encoder, and the popover in the other languages.
 
+### Writer, answer
+- **H.264 limit:** right. A Mac encodes 3754x2512, but as level 6.0. macOS now limits the blocks the same way, 3744x2506, level 5.2.
+- **Camera-only that fills the canvas:** right, fixed the same way. The popover shows 0 % padding there too.
+- Nothing to do on Windows. `--verify-motion` has checks for both.
+
 ## 2026-12-29, macOS has the recording keys too (ADR-133)
 
 ### Writer

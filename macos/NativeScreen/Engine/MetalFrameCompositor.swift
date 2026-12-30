@@ -1131,6 +1131,13 @@ public final class MetalFrameCompositor {
     /// Where the recording is in a canvas of this size, outside of zooms and timeline layouts. Bottom-left origin.
     @MainActor
     static func baseScreenRect(session: ProjectSession, picture: PixelDimensions, canvasSize: CGSize) -> CGRect {
+        // A camera-only picture that fills the canvas ignores the padding. A face can enlarge it further, and moves.
+        if session.isCameraOnlyRecording && session.document.camera.cameraOnlyFraming.fillsCanvas {
+            return cameraOnlyFillRect(
+                session: session, face: nil, canvasRect: CGRect(origin: .zero, size: canvasSize),
+                sourceSize: CGSize(width: picture.width, height: picture.height)
+            )
+        }
         let key = StageLayout.Key(
             config: session.document.camera,
             isFullscreenCamera: false,
@@ -1993,7 +2000,7 @@ public final class MetalFrameCompositor {
         if session.isCameraOnlyRecording && session.document.camera.cameraOnlyFraming.fillsCanvas {
             stage.screenRect = cameraOnlyFillRect(
                 session: session,
-                sourceTimeMs: sourceTimeMs,
+                face: session.cameraOnlyFaceCenter01(atSourceMs: sourceTimeMs),
                 canvasRect: canvasRect,
                 sourceSize: screenSourceSize
             )
@@ -2006,11 +2013,10 @@ public final class MetalFrameCompositor {
     /// picture never uncovers the canvas edges.
     private static func cameraOnlyFillRect(
         session: ProjectSession,
-        sourceTimeMs: Double,
+        face: CGPoint?,
         canvasRect: CGRect,
         sourceSize: CGSize
     ) -> CGRect {
-        let face = session.cameraOnlyFaceCenter01(atSourceMs: sourceTimeMs)
         let zoom = face == nil ? 1.0 : min(2.0, max(1.0, session.document.camera.faceTrackingZoom))
         let scale = zoom * max(canvasRect.width / max(1.0, sourceSize.width), canvasRect.height / max(1.0, sourceSize.height))
         let width = sourceSize.width * scale

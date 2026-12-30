@@ -334,15 +334,16 @@ public final class HardwareVideoExporter {
             if isOriginalSize {
                 output = fullSize
                 let limit = originalSizeLimit
-                let scale = min(1.0,
+                var scale = min(1.0,
                                 Double(limit.longestSide) / Double(max(output.width, output.height)),
                                 (Double(limit.pixels) / Double(output.width * output.height)).squareRoot())
-                if scale < 1.0 {
-                    rule = .limited(from: output)
-                    // Rounded down, so it stays under the limit.
-                    output = PixelDimensions(width: max(2, Int(Double(output.width) * scale) & ~1),
-                                             height: max(2, Int(Double(output.height) * scale) & ~1))
+                output = Self.reduced(fullSize, by: scale)
+                while Self.macroblocks(output) > limit.blocks {
+                    // One pair of pixels less on the longer side, the other one follows.
+                    scale = (Double(max(output.width, output.height)) - 2 + 0.01) / Double(max(fullSize.width, fullSize.height))
+                    output = Self.reduced(fullSize, by: scale)
                 }
+                if scale < 1.0 { rule = .limited(from: fullSize) }
             } else {
                 let chosen = outputPixelSize(canvasAspect: canvas.effectiveAspectRatio(
                     sourceWidth: Double(source.width), sourceHeight: Double(source.height)
@@ -363,14 +364,25 @@ public final class HardwareVideoExporter {
             return ExportSizeDetails(recording: source, picture: picture, fullSize: fullSize, output: output, screenRect: screen, rule: rule)
         }
 
-        /// The largest video Original makes. H.264 stops at level 5.2 (4096x2304): above it there is no hardware encoder,
-        /// and many players refuse the file. A GIF stays at the size of its largest choice.
-        private var originalSizeLimit: (longestSide: Int, pixels: Int) {
+        /// The largest video Original makes. H.264 stops at the picture size of level 5.2 (4096x2304), many players refuse a
+        /// larger file. The level counts started blocks of 16x16: 3754x2512 has fewer pixels but more blocks, and becomes
+        /// level 6. A GIF stays at the size of its largest choice.
+        private var originalSizeLimit: (longestSide: Int, pixels: Int, blocks: Int) {
             switch format {
-            case .gif: return (1920, 1920 * 1080)
-            case .mp4 where mp4Codec != .h265: return (8192, 4096 * 2304)
-            case .mp4, .prores: return (8192, 8192 * 4320)
+            case .gif: return (1920, 1920 * 1080, .max)
+            case .mp4 where mp4Codec != .h265: return (8192, 4096 * 2304, 4096 * 2304 / 256)
+            case .mp4, .prores: return (8192, 8192 * 4320, .max)
             }
+        }
+
+        /// Rounded down, so it stays under the limit.
+        private static func reduced(_ size: PixelDimensions, by scale: Double) -> PixelDimensions {
+            guard scale < 1.0 else { return size }
+            return PixelDimensions(width: max(2, Int(Double(size.width) * scale) & ~1), height: max(2, Int(Double(size.height) * scale) & ~1))
+        }
+
+        private static func macroblocks(_ size: PixelDimensions) -> Int {
+            ((size.width + 15) / 16) * ((size.height + 15) / 16)
         }
 
         private static func evenSize(width: Double, height: Double) -> PixelDimensions {

@@ -125,12 +125,14 @@ private struct ExportSizePopoverView: View {
         }
         // The layout counts from the bottom.
         let screen = details.screenRect
-        let inner = isUncropped ? CGRect(origin: .zero, size: frame) : CGRect(
+        let unclipped = isUncropped ? CGRect(origin: .zero, size: frame) : CGRect(
             x: screen.minX / output.width * frame.width,
             y: (output.height - screen.maxY) / output.height * frame.height,
             width: screen.width / output.width * frame.width,
             height: screen.height / output.height * frame.height
         )
+        // A camera picture that fills the canvas can be larger than the video.
+        let inner = unclipped.intersection(CGRect(origin: .zero, size: frame))
 
         let isRecordingLit = part == .recording || part == .crop || part == .fullSize
         let isSpaceLit = part == .padding || part == .fullSize
@@ -273,7 +275,7 @@ private struct ExportSizePopoverView: View {
         }
         if details.keepsPixels {
             var texts = [String(localized: "Every pixel of your recording is kept, so text stays as sharp as it was recorded.")]
-            if details.output != details.picture {
+            if details.output.width > details.picture.width || details.output.height > details.picture.height {
                 texts.append(String(localized: "The space around the recording is added to it, so the video is larger than the recording."))
             }
             return texts
@@ -314,7 +316,8 @@ private struct ExportSizePopoverView: View {
     }
 
     private func paddingLabel(_ details: HardwareVideoExporter.ExportSizeDetails) -> String {
-        let ratio = session.document.canvas.paddingRatio
+        let fillsCanvas = session.isCameraOnlyRecording && session.document.camera.cameraOnlyFraming.fillsCanvas
+        let ratio = fillsCanvas ? 0 : session.document.canvas.paddingRatio
         let shorter = Double(min(details.picture.width, details.picture.height))
         // A recording turned against the aspect ratio gets its padding from the longer side.
         guard ratio > 0.0005, hasEvenSpace,

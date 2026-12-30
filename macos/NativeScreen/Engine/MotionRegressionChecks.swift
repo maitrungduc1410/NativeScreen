@@ -658,12 +658,13 @@ enum MotionRegressionChecks {
         let small = PixelDimensions(width: 1920, height: 1080), large = PixelDimensions(width: 3840, height: 2160)
         let loaded = try makeSession(document, cursor: [], size: small, root: root.appendingPathComponent("original-size"))
 
-        func session(_ size: PixelDimensions, camera: Bool = false, _ edit: (inout ProjectDocument) -> Void) -> ProjectSession {
+        func session(_ size: PixelDimensions, camera: Bool = false, cameraOnly: Bool = false, _ edit: (inout ProjectDocument) -> Void) -> ProjectSession {
             var edited = document
             edit(&edited)
             var metadata = loaded.metadata
             metadata.captureTarget.pixelSize = size
             if camera { metadata.tracks.webcamVideo = "webcam.mov" }
+            if cameraOnly { metadata.captureTarget.mode = .camera }
             return ProjectSession(packageURL: loaded.packageURL, document: edited, metadata: metadata)
         }
         func details(_ session: ProjectSession, _ edit: (inout HardwareVideoExporter.ExportConfiguration) -> Void = { _ in })
@@ -730,6 +731,28 @@ enum MotionRegressionChecks {
         }
         let framed = details(session(small) { $0.frameStyle.deviceMockup.enabled = true; $0.canvas.paddingRatio = 0 })
         try check("original size leaves room for a device frame", framed.keepsPixels && framed.output.height > 1080)
+
+        // A camera-only picture that fills the canvas has no padding around it.
+        for framing in [CameraOnlyFraming.fullFrame, .cutout] {
+            let filling = session(small, cameraOnly: true) { $0.camera.cameraOnlyFraming = framing; $0.canvas.paddingRatio = 0.1 }
+            let info = details(filling)
+            try check("original size of a camera that fills the canvas (\(framing.rawValue))", info.output == small && info.keepsPixels)
+            if framing == .fullFrame {
+                let copied = try isCopied(filling)
+                try check("original size keeps every pixel of a camera that fills the canvas", copied)
+            }
+        }
+        let vertical = details(session(small, cameraOnly: true) {
+            $0.camera.cameraOnlyFraming = .fullFrame; $0.canvas.aspectRatioPreset = .vertical9x16; $0.canvas.paddingRatio = 0.1
+        })
+        try check("original size of a camera that fills a vertical video", vertical.output == PixelDimensions(width: 608, height: 1080) && vertical.keepsPixels)
+        let framedCamera = details(session(small, cameraOnly: true) { $0.camera.cameraOnlyFraming = .framed; $0.canvas.paddingRatio = 0.1 })
+        try check("original size of a framed camera has padding", framedCamera.output == PixelDimensions(width: 2304, height: 1296))
+
+        // Level 5.2 allows 36864 started blocks of 16x16. By pixels alone this was 3754x2512, 36895 blocks.
+        let macBook = details(session(PixelDimensions(width: 3456, height: 2170)) { $0.canvas.aspectRatioMode = .auto; $0.canvas.paddingRatio = 0.1 })
+        try check("H.264 is limited by blocks", macBook.output == PixelDimensions(width: 3744, height: 2506)
+            && macBook.rule == .limited(from: PixelDimensions(width: 3890, height: 2604)))
 
         let padded = session(large) { $0.canvas.paddingRatio = 0.1 }
         let full = PixelDimensions(width: 4608, height: 2592)

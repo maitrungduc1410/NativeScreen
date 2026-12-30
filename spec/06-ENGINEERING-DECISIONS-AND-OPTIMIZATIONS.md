@@ -2553,8 +2553,10 @@ Any fixed height resizes most recordings, and padding makes the difference large
   the recording is at 1:1, then rounded to an even size.
 - **1:1 snap** (`onSourcePixels`): a screen rect less than 1.5 px off the recording's size takes exactly that size, on whole pixels.
   Without it the even canvas resamples everything by a fraction of a pixel.
-- **Limits:** H.264, also in Both: 4096 x 2304 pixels in total (level 5.2), longest side 8192. No hardware encoder on the test Mac
-  goes above it. HEVC and ProRes: 8192 x 4320. GIF: 1920 x 1080. A larger video is reduced as a whole.
+- **Limits:** H.264, also in Both: the picture size of level 5.2, 4096 x 2304 pixels and 36864 started blocks of 16x16, longest side
+  8192. With the pixel limit alone, 3754x2512 (36895 blocks) came out as level 6.0. HEVC and ProRes: 8192 x 4320. GIF: 1920 x 1080. A larger video is reduced as a whole.
+- **A camera-only picture that fills the canvas** (Full frame, Cutout) has no padding around it, so it is measured with the filling rect.
+  With the fitted rect, a padding of 10 % enlarged it to 120 %.
 - **The choice is remembered** for the next export from the panel, not for GIF. The first default stays 4K. The rule of ADR-132 stays.
 - **Info button** behind the size: a popover shows the sum. Recording, crop, padding (share, then pixels on each side, in pixels of the
   recording), full size, resize in percent, final video, and why. Every row has its own picture under the
@@ -2587,17 +2589,17 @@ Any fixed height resizes most recordings, and padding makes the difference large
 | 1920x1080, crop 1920x960, Auto, no padding | 1920x960 |
 | 1920x1080, padding 10 %, 16:9 | 2304x1296 |
 | 1920x1080, crop 1920x960, padding 10 %, Auto | 2112x1152 |
-| 3456x2170, padding 10 %, Auto | 3890x2604 in HEVC, 3754x2512 (96 %) in H.264 |
+| 3456x2170, padding 10 %, Auto | 3890x2604 in HEVC, 3744x2506 (96 %) in H.264 |
 | 3840x2160, padding 10 %, 16:9 | 4608x2592 in HEVC, 4096x2304 (89 %) in H.264 |
 
 Real exports of a text recording against the recording (SSIM, luma): crop 960 at Original 0.996, at 1080p 0.986 (scaled back). The 4K
 project in HEVC 0.999. The file had the size shown in the panel each time. `--verify-motion` has `checkOriginalExportSize`.
 
-**Windows** (`ExportSettings.SizeDetails`, `StageLayoutEngine.BaseScreenRect`, `ExportSizePopover`): the same, with three differences.
+**Windows** (`ExportSettings.SizeDetails`, `StageLayoutEngine.BaseScreenRect`, `ExportSizePopover`): the same. The first and the third point were found there, macOS does the same now.
 
 - **H.264 is limited by blocks, not only by pixels.** Level 5.2 allows 36864 blocks of 16x16, and a started block counts. 3754x2512 has
   fewer pixels than 4096x2304 but 36895 blocks. The AMD encoder (Radeon Pro 5500M) gives no error there, it hangs, and the export never
-  ends. So the size shrinks until the blocks fit: the 3456x2170 project is 3744x2506 on Windows. Sizes wider than 4096 are safe: Windows
+  ends. So the size shrinks until the blocks fit: the 3456x2170 project is 3744x2506. Sizes wider than 4096 are safe: Windows
   gives them to its software encoder. Never go back to the pixel limit alone.
 - **HEVC encoders differ.** The same card stops at 4096 on the longer side, 4096x4096 works. Original asks for the full size first. When
   the try-out of ADR-129 says no, the limit becomes 4096 a side, then 4096x2304 pixels. The panel, the popover and the exporter share the
