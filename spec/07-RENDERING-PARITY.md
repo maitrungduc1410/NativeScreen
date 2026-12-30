@@ -121,6 +121,8 @@ Then apply `canvas.cropRect01` (min 16 px). The crop is on whole source pixels w
 - Screen rect comes from the stage layout (`StageLayout`, port `resolvedStageLayout`, `rawStageLayout`,
   `computeSplitScreenGeometry`, `calculateFittedScreenRect`, `cameraPlacement` exactly). Padding uses uniform margin
   `m = (s - s / (1 + 2r)) / 2` where `s` = shortest canvas side and `r = clamp(paddingRatio, 0, 0.45)`.
+- A screen rect less than 1.5 px off the source size in width and height takes exactly the source size, on whole pixels (origin
+  rounded down), also in a split screen (`spec/06` ADR-134).
 - Scale the masked screen into the rect (§3 Lanczos rule). During a classic zoom the rect is the zoomed one, so the screen goes
   straight from source pixels to its final size. Corners, inset and the cursor are drawn at the zoomed size too; only the baked
   shadow and the device bezel are enlarged after rendering (`spec/06` ADR-67).

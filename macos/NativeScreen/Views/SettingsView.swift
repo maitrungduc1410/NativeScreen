@@ -503,7 +503,7 @@ private struct QuickExportSettingsTab: View {
             SettingsRow(title: "Resolution") {
                 SlidingSegmentedControl(
                     selection: config.resolutionHeight,
-                    options: config.wrappedValue.enabledResolutionHeights.map {
+                    options: config.wrappedValue.resolutionChoices.filter(config.wrappedValue.isResolutionEnabled).map {
                         ($0, HardwareVideoExporter.ExportConfiguration.resolutionLabel(forHeight: $0))
                     }
                 )

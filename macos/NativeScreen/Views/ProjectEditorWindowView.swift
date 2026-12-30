@@ -26,7 +26,7 @@ public struct ProjectEditorWindowView: View {
     @State private var isShowingPresetsPopover = false
     @State private var isShowingAnnotationPopover = false
     @State private var isShowingCameraLayoutPopover = false
-    @State private var exportConfig = HardwareVideoExporter.ExportConfiguration()
+    @State private var exportConfig = HardwareVideoExporter.ExportConfiguration.forExportPanel()
     private var isExporting: Bool {
         get { session.isExportingFromEditor }
         nonmutating set { session.isExportingFromEditor = newValue }
@@ -1447,6 +1447,9 @@ public struct ProjectEditorWindowView: View {
         session.isPlaying = false
         exportConfig.normalizeForConstraints()
         let capturedConfig = exportConfig
+        if isShowingExportSheet {
+            capturedConfig.rememberResolution()
+        }
 
         if capturedConfig.target == .clipboard {
             runClipboardExport(config: capturedConfig)
@@ -1462,7 +1465,7 @@ public struct ProjectEditorWindowView: View {
         resetExportProgress()
         exportError = nil
         isExporting = true
-        CrashLog.note("export: start, \(config.format) \(config.resolutionHeight)p \(config.fps) fps, \(config.target)")
+        CrashLog.note("export: start, \(config.format) \(config.resolutionLogLabel) \(config.fps) fps, \(config.target)")
         return runID
     }
 
@@ -1487,7 +1490,7 @@ public struct ProjectEditorWindowView: View {
         guard activeExportRunID == runID else { return }
         endExportProgress(runID)
         exportError = error.localizedDescription
-        CrashLog.writeError("Export failed (\(config.format) \(config.resolutionHeight)p \(config.fps) fps).", error: error)
+        CrashLog.writeError("Export failed (\(config.format) \(config.resolutionLogLabel) \(config.fps) fps).", error: error)
     }
 
     private func encode(_ config: HardwareVideoExporter.ExportConfiguration, to url: URL, runID: UUID) async throws {
@@ -2925,7 +2928,8 @@ private struct ExportSettingsModalView: View {
         HardwareVideoExporter.localizedEstimateExportDurationString(
             config: config,
             canvasAspect: canvasAspect,
-            durationMs: durationMs
+            durationMs: durationMs,
+            pixels: outputPixels
         )
     }
 
@@ -2934,7 +2938,8 @@ private struct ExportSettingsModalView: View {
             config: config,
             canvasAspect: canvasAspect,
             durationMs: durationMs,
-            hasAudio: !session.audioWaveformSamples.isEmpty
+            hasAudio: !session.audioWaveformSamples.isEmpty,
+            pixels: outputPixels
         )
     }
 
@@ -2977,7 +2982,7 @@ private struct ExportSettingsModalView: View {
                                 }
                             }
                         }
-                        .frame(width: 224, alignment: .leading)
+                        .frame(width: 296, alignment: .leading)
 
                         // Right Column: Frame rate
                         VStack(alignment: .leading, spacing: 11) {
@@ -3030,8 +3035,8 @@ private struct ExportSettingsModalView: View {
                             sectionHeader(icon: "rectangle.dashed", title: "Resolution")
 
                             HStack(spacing: 6) {
-                                ForEach(config.format.allResolutionHeights, id: \.self) { resH in
-                                    let isEnabled = config.enabledResolutionHeights.contains(resH)
+                                ForEach(config.resolutionChoices, id: \.self) { resH in
+                                    let isEnabled = config.isResolutionEnabled(resH)
                                     selectionPillButton(
                                         label: HardwareVideoExporter.ExportConfiguration.resolutionLabel(forHeight: resH),
                                         isSelected: config.resolutionHeight == resH,
@@ -3044,11 +3049,18 @@ private struct ExportSettingsModalView: View {
                             }
 
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("\(outputPixels.width)px × \(outputPixels.height)px")
-                                    .font(.system(size: 13, weight: .regular).monospacedDigit())
-                                    .foregroundStyle(.ink.opacity(0.36))
+                                HStack(spacing: 4) {
+                                    Text("\(outputPixels.width)px × \(outputPixels.height)px")
+                                        .font(.system(size: 13, weight: .regular).monospacedDigit())
+                                        .foregroundStyle(.ink.opacity(0.36))
+                                    ExportSizeInfoButton(session: session, config: config) {
+                                        config.mp4Codec = .h265
+                                        // Shows where the codec changed.
+                                        isAdvancedExpanded = true
+                                    }
+                                }
 
-                                if config.format == .gif && config.resolutionHeight >= 1080 {
+                                if config.format == .gif && outputPixels.height >= 1080 {
                                     Text("Will result in a large file size")
                                         .font(.system(size: 12.5, weight: .regular))
                                         .foregroundStyle(.ink.opacity(0.36))
@@ -3056,7 +3068,7 @@ private struct ExportSettingsModalView: View {
                             }
                             .padding(.top, 2)
                         }
-                        .frame(width: 224, alignment: .leading)
+                        .frame(width: 296, alignment: .leading)
 
                         // Right Column: Format-Specific Quality & Advanced Controls
                         VStack(alignment: .leading, spacing: 16) {
@@ -3323,7 +3335,7 @@ private struct ExportSettingsModalView: View {
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 26)
-            .frame(width: 740)
+            .frame(width: 812)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Color.surface(red: 0.067, green: 0.067, blue: 0.078))

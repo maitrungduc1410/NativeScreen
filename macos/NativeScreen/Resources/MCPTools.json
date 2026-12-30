@@ -322,7 +322,7 @@
     },
     {
       "name": "export_video",
-      "description": "Exports the edited video and waits until it is done (progress notifications are sent when the client asks for them). target file writes outputPath (default: the Desktop, named after the project); target clipboard copies the file to the clipboard. config overrides the defaults: format (mp4, prores, gif), fps, resolutionHeight, compression, mp4Codec, proResProfile, gifHighQuality, gifDisableLoop. Values a format does not allow are adjusted, and the result lists what was used.",
+      "description": "Exports the edited video and waits until it is done (progress notifications are sent when the client asks for them). target file writes outputPath (default: the Desktop, named after the project); target clipboard copies the file to the clipboard. config overrides the defaults: format (mp4, prores, gif), fps, resolutionHeight (0 keeps the recording at its original pixel size), compression, mp4Codec, proResProfile, gifHighQuality, gifDisableLoop. Values a format does not allow are adjusted, and the result lists what was used.",
       "inputSchema": {
         "type": "object",
         "properties": {

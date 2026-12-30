@@ -27,6 +27,45 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
 
 <!-- Entries start below this line. -->
 
+## 2026-12-30, Original export size and the explanation of a size (ADR-134)
+
+### Writer
+- **Why:** issue #4, reporter on Windows 1.0.17: a crop of 1920x960 at 1080p is enlarged to 2160x1080 and still blurry.
+- **macOS source:** `ExportConfiguration` in `Engine/HardwareVideoExporter.swift` (`originalSize`, `sizeDetails(for:)`,
+  `originalSizeLimit`, `forExportPanel`, `rememberResolution`), `onSourcePixels`, `baseScreenRect` and `canvasSizeForOriginalPixels` in
+  `Engine/MetalFrameCompositor.swift`, `Views/ExportSizePopover.swift`, and the export panel in `Views/ProjectEditorWindowView.swift`.
+- **To port:**
+  1. Resolution `Original` as the last choice in the export panel (also for GIF) and in Settings, Quick export. Stored as height 0.
+     `McpToolbox` accepts 0, `MCPTools.json` has the new text.
+  2. One function for the size, used by the exporter, the size label, the estimates, the HEVC try-out and the popover. The fixtures of
+     `ExportEstimator` did not change: it only takes the real size as an optional argument.
+  3. The 1:1 snap of the screen rect, at the three places where the layout makes one (fitted, split left and right, split top and bottom).
+  4. The limits. The H.264 limit is level 5.2 and applies to Windows too. Check what the HEVC encoders there really accept above
+     4096 wide, and lower that limit when an encoder says no.
+  5. The info button behind the size and its popover, with a solid fill, not acrylic. The rows add up from top to bottom, in pixels of
+     the recording until "Full size". Left and right, top and bottom only without a split screen and a device frame.
+     - The picture has the real proportions. Every hovered row has its own picture with its own number (table in ADR-134), no two may
+       look the same. No size animation with reduced motion. Never mirror the picture in Arabic (`FlowDirection`).
+     - The label is placed by its measured size: inside, inside with the title on two lines, else on the right. The number never wraps.
+  6. The button "Use HEVC" in the popover, only when the H.264 limit reduces the video (H.264 or Both). It sets the codec to HEVC and
+     opens Advanced, and the popover stays open with the new numbers. Hide it when this PC cannot encode HEVC at that size.
+     It sits next to its text, not below it: a taller popover has no room under the info button and covers the panel.
+  7. Remember the resolution of the last export from the panel, not for GIF.
+- **New strings** (in the catalog, all languages): "Original", "How this size is calculated", "Your recording", "After crop",
+  "Aspect ratio", "Left and right", "Top and bottom", "%@ of the shorter side", "Full size", "Reduced to", "Enlarged to",
+  "Final video", "Use HEVC" and the nine sentences in `ExportSizePopover.swift`.
+- **Built on macOS:** both schemes, `--verify-motion` 157 checks passed. Real exports of seven projects, sizes as in the panel. The
+  popover with all its pictures was looked at in all 15 languages (dark), and in light in English and German. The longest labels are
+  French "Votre enregistrement" and German "Nach dem Zuschneiden", the tallest popovers are Russian, French and Vietnamese.
+- **How to verify:** port `checkOriginalExportSize` (sizes, limits, and a checkerboard that must come out without a gray pixel). Then
+  export a 1080p recording with small text, cropped to 1920x960: Original gives 1920x960, with 10 % padding 2112x1152. A recording of
+  3456x2170 with 10 % padding shows 3754x2512 and the button, and 3890x2604 after a click on it.
+  Look at the popover in French, Russian and Arabic, at 720p (label outside) and at Original with a crop (most rows).
+- **Risks / unsure:** GIF at Original was checked by its calculated size, not by a real file. A portrait recording in a wide video has
+  little room for the label, so its number gets smaller there.
+
+### Verifier (Windows)
+
 ## 2026-12-29, macOS has the recording keys too (ADR-133)
 
 ### Writer

@@ -1280,7 +1280,7 @@ final class MCPToolbox {
         DockProgressIndicatingController.shared.setProgress(0)
         let started = Date()
         var lastReported = -1.0
-        CrashLog.note("export (AI agent): start, \(config.format) \(config.resolutionHeight)p")
+        CrashLog.note("export (AI agent): start, \(config.format) \(config.resolutionLogLabel)")
         // A separate task, so the Stop button in the editor can end it as well as the client's cancel request.
         let work = Task { @MainActor [weak self] in
             try await HardwareVideoExporter.exportProject(session: session, outputURL: outURL, config: config) { fraction in

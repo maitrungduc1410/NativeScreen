@@ -109,6 +109,9 @@
 - [x] **Canvas Crop Tool:** Interactive crop modal & overlay to trim unwanted margins of the recorded screen/window.
   - [x] **macOS:** a crop slightly lower than the chosen resolution exports at its own size, with its pixels unchanged (`spec/06` ADR-132).
   - [x] **Windows:** the same.
+- [x] **Original export size (macOS):** the recording keeps its pixels, padding is added around it. An info button explains every size
+  (`spec/06` ADR-134).
+  - [ ] **Windows:** the same.
 - [x] **Remove all zoom ranges / Remove all shortcuts (macOS):** in the segment's context menu and the command menu, one undo step.
   - [x] **Windows:** the same.
 - [x] **Reel Mode Safe-Zone Overlay:** Interactive TikTok, Instagram Reels & YouTube Shorts safe-zone preview overlay.

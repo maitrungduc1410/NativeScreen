@@ -350,6 +350,7 @@ enum MotionRegressionChecks {
         let fullCamera = session.trajectorySolver.evaluate(atTimelineMs: 1000).camera.center01.y
         try check("crop edit invalidates camera trajectory", abs(cropCamera - fullCamera) > 0.05)
         try checkCroppedExportSize(root: root, compositor: compositor, check: check)
+        try checkOriginalExportSize(root: root, compositor: compositor, check: check)
         try checkRecordingShortcuts(check: check)
         session.mutate { doc in
             doc.timeline.zooms.removeAll()
@@ -626,6 +627,114 @@ enum MotionRegressionChecks {
         try check("removed shortcuts stay removed after a reload", withShortcuts(typed.document).detectedShortcutClusters.isEmpty)
         typed.undo()
         try check("one undo brings all shortcuts back", typed.detectedShortcutClusters.count == 2)
+    }
+
+    /// Original keeps every recorded pixel, whatever is around the recording, and the size in the panel is the size of the file (ADR-134).
+    private static func checkOriginalExportSize(root: URL, compositor: MetalFrameCompositor,
+                                                check: (String, @autoclosure () -> Bool) throws -> Void) throws {
+        var document = ProjectDocument(name: "Original size")
+        document.background.type = .solid
+        document.background.solidColor = "#000000"
+        document.frameStyle.borderRadius = 0
+        document.frameStyle.shadow.enabled = false
+        document.frameStyle.inset.enabled = false
+        document.cursor.hidden = true
+        document.timeline.slices = [ClipSlice(sourceStartMs: 0, sourceEndMs: 4000)]
+        let small = PixelDimensions(width: 1920, height: 1080), large = PixelDimensions(width: 3840, height: 2160)
+        let loaded = try makeSession(document, cursor: [], size: small, root: root.appendingPathComponent("original-size"))
+
+        func session(_ size: PixelDimensions, camera: Bool = false, _ edit: (inout ProjectDocument) -> Void) -> ProjectSession {
+            var edited = document
+            edit(&edited)
+            var metadata = loaded.metadata
+            metadata.captureTarget.pixelSize = size
+            if camera { metadata.tracks.webcamVideo = "webcam.mov" }
+            return ProjectSession(packageURL: loaded.packageURL, document: edited, metadata: metadata)
+        }
+        func details(_ session: ProjectSession, _ edit: (inout HardwareVideoExporter.ExportConfiguration) -> Void = { _ in })
+            -> HardwareVideoExporter.ExportSizeDetails {
+            var config = HardwareVideoExporter.ExportConfiguration()
+            config.resolutionHeight = HardwareVideoExporter.ExportConfiguration.originalSize
+            edit(&config)
+            config.normalizeForConstraints()
+            return config.sizeDetails(for: session)
+        }
+        func checkerboard(_ size: PixelDimensions) -> CIImage {
+            var bytes = [UInt8](repeating: 255, count: size.width * size.height * 4)
+            for y in 0..<size.height {
+                for x in stride(from: y % 2, to: size.width, by: 2) {
+                    let index = (y * size.width + x) * 4
+                    bytes[index] = 0; bytes[index + 1] = 0; bytes[index + 2] = 0
+                }
+            }
+            return CIImage(bitmapData: Data(bytes), bytesPerRow: size.width * 4, size: CGSize(width: size.width, height: size.height),
+                           format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        }
+        let pattern = checkerboard(small)
+        /// Gray pixels inside the recording: any resampling of the checkerboard makes some. Half of the others must be white.
+        func isCopied(_ session: ProjectSession) throws -> Bool {
+            let info = details(session)
+            let size = CGSize(width: info.output.width, height: info.output.height)
+            let pixels = rgba(try raster(compositor.composeFrame(sourceVideoFrame: pattern, sourceTimeMs: 100, timelineTimeMs: 100,
+                                                                 session: session, outputSize: size), compositor: compositor, size: size))
+            var gray = 0, white = 0
+            for y in Int(size.height - info.screenRect.maxY)..<Int(size.height - info.screenRect.minY) {
+                for x in Int(info.screenRect.minX)..<Int(info.screenRect.maxX) {
+                    let value = pixels[(y * info.output.width + x) * 4]
+                    if value > 247 { white += 1 } else if value > 8 { gray += 1 }
+                }
+            }
+            return gray == 0 && white * 2 == info.picture.width * info.picture.height
+        }
+        func rows(_ from: Double, _ count: Double) -> Rect01 { Rect01(x: 0, y: from / 1080, width: 1, height: count / 1080) }
+
+        typealias Case = (name: String, camera: Bool, size: [Int]?, edit: (inout ProjectDocument) -> Void)
+        let cases: [Case] = [
+            ("full screen", false, [1920, 1080], { $0.canvas.aspectRatioMode = .auto; $0.canvas.paddingRatio = 0 }),
+            ("a crop of 960 rows", false, [1920, 960], { $0.canvas.aspectRatioMode = .auto; $0.canvas.paddingRatio = 0; $0.canvas.cropRect01 = rows(60, 960) }),
+            ("a small crop", false, [600, 400], {
+                $0.canvas.aspectRatioMode = .auto; $0.canvas.paddingRatio = 0
+                $0.canvas.cropRect01 = Rect01(x: 100.0 / 1920, y: 100.0 / 1080, width: 600.0 / 1920, height: 400.0 / 1080)
+            }),
+            ("10 % padding, 16:9", false, [2304, 1296], { $0.canvas.paddingRatio = 0.1 }),
+            ("a crop with 10 % padding", false, [2112, 1152], { $0.canvas.aspectRatioMode = .auto; $0.canvas.paddingRatio = 0.1; $0.canvas.cropRect01 = rows(60, 960) }),
+            ("a crop in 16:9", false, [1920, 1080], { $0.canvas.paddingRatio = 0; $0.canvas.cropRect01 = rows(0, 960) }),
+            ("7 % padding in 9:16", false, nil, { $0.canvas.aspectRatioPreset = .vertical9x16; $0.canvas.paddingRatio = 0.07 }),
+            ("7 % padding in 4:3", false, nil, { $0.canvas.aspectRatioPreset = .classic4x3; $0.canvas.paddingRatio = 0.07 }),
+            ("split screen", true, nil, { $0.camera.enabled = true; $0.camera.layoutMode = .splitScreen; $0.canvas.paddingRatio = 0.07 })
+        ]
+        for item in cases {
+            let project = session(small, camera: item.camera, item.edit)
+            let info = details(project)
+            fputs("original size, \(item.name): \(info.output.width)x\(info.output.height)\n", stderr)
+            if let size = item.size {
+                try check("original size: \(item.name)", [info.output.width, info.output.height] == size && info.rule == .chosen)
+            }
+            let copied = try isCopied(project)
+            try check("original size keeps every pixel: \(item.name)", info.keepsPixels && copied)
+        }
+        let framed = details(session(small) { $0.frameStyle.deviceMockup.enabled = true; $0.canvas.paddingRatio = 0 })
+        try check("original size leaves room for a device frame", framed.keepsPixels && framed.output.height > 1080)
+
+        let padded = session(large) { $0.canvas.paddingRatio = 0.1 }
+        let full = PixelDimensions(width: 4608, height: 2592)
+        let h264 = details(padded), hevc = details(padded) { $0.mp4Codec = .h265 }, gif = details(padded) { $0.format = .gif }
+        try check("original size stays inside H.264", h264.rule == .limited(from: full) && h264.output == PixelDimensions(width: 4096, height: 2304))
+        try check("HEVC keeps the full original size", hevc.rule == .chosen && hevc.output == full)
+        try check("an original size GIF stays inside 1080p", gif.rule == .limited(from: full) && gif.output == PixelDimensions(width: 1920, height: 1080))
+        try check("an ultrawide recording is not reduced", details(session(PixelDimensions(width: 5120, height: 1440)) {
+            $0.canvas.aspectRatioMode = .auto; $0.canvas.paddingRatio = 0
+        }).output == PixelDimensions(width: 5120, height: 1440))
+
+        let close = session(small) { $0.canvas.aspectRatioMode = .auto; $0.canvas.paddingRatio = 0; $0.canvas.cropRect01 = rows(0, 1040) }
+        try check("the panel names the size a close crop would have had",
+                  details(close) { $0.resolutionHeight = 1080 }.rule == .keptOwnSize(insteadOf: PixelDimensions(width: 1994, height: 1080)))
+        var web = HardwareVideoExporter.ExportConfiguration()
+        web.resolutionHeight = HardwareVideoExporter.ExportConfiguration.originalSize
+        web.compression = .web
+        web.normalizeForConstraints()
+        let stored = try JSONDecoder().decode(HardwareVideoExporter.ExportConfiguration.self, from: JSONEncoder().encode(web))
+        try check("original size is kept with every compression and in the settings", web.isOriginalSize && stored == web)
     }
 
     private static func stripeImage() throws -> CIImage {

@@ -222,6 +222,7 @@ public final class HardwareVideoExporter {
     public struct ExportConfiguration: Equatable, Codable {
         public var format: ExportFormat = .mp4
         public var fps: Int = 60
+        /// The height of the video, or `originalSize`.
         public var resolutionHeight: Int = 2160
         public var compression: ExportCompression = .studio
         public var mp4Codec: MP4CodecOption = .h264
@@ -231,6 +232,35 @@ public final class HardwareVideoExporter {
         public var target: ExportTarget = .file
 
         public init() {}
+
+        private static let lastResolutionKey = "NativeScreen.LastExportResolution"
+
+        /// The settings the export panel opens with: the defaults, with the resolution of the last export.
+        static func forExportPanel() -> ExportConfiguration {
+            var config = ExportConfiguration()
+            if let height = UserDefaults.standard.object(forKey: lastResolutionKey) as? Int, config.isResolutionEnabled(height) {
+                config.resolutionHeight = height
+            }
+            return config
+        }
+
+        /// A GIF has its own, smaller choices, which must not become the default of the videos.
+        func rememberResolution() {
+            guard format != .gif else { return }
+            UserDefaults.standard.set(resolutionHeight, forKey: Self.lastResolutionKey)
+        }
+
+        /// `resolutionHeight` of the Original choice: the recording keeps its own pixels (ADR-134).
+        public static let originalSize = 0
+
+        public var isOriginalSize: Bool { resolutionHeight == Self.originalSize }
+
+        /// The choices of the export panel and the Quick export settings.
+        public var resolutionChoices: [Int] { format.allResolutionHeights + [Self.originalSize] }
+
+        public func isResolutionEnabled(_ height: Int) -> Bool {
+            height == Self.originalSize || enabledResolutionHeights.contains(height)
+        }
 
         /// Resolutions enabled for the current format & compression.
         /// Note: When `Web` or `Web (Low)` compression is selected in MP4, `4K` (`2160p`) is disabled.
@@ -248,7 +278,7 @@ public final class HardwareVideoExporter {
                 fps = allowedFPS.first(where: { $0 <= fps }) ?? allowedFPS.first ?? 30
             }
             let enabledRes = enabledResolutionHeights
-            if !enabledRes.contains(resolutionHeight) {
+            if !isResolutionEnabled(resolutionHeight) {
                 resolutionHeight = enabledRes.sorted(by: >).first(where: { $0 <= resolutionHeight }) ?? enabledRes.first ?? 1080
             }
             if (target != .file || !Self.allowsCompanionFile) && mp4Codec == .both {
@@ -267,8 +297,12 @@ public final class HardwareVideoExporter {
         }
 
         public static func resolutionLabel(forHeight h: Int) -> String {
+            if h == originalSize { return String(localized: "Original") }
             return h == 2160 ? "4K" : "\(h)p"
         }
+
+        /// For the logs, in English.
+        public var resolutionLogLabel: String { isOriginalSize ? "original size" : "\(resolutionHeight)p" }
 
         public func outputPixelSize(canvasAspect: Double) -> (width: Int, height: Int) {
             let safeAspect = max(0.2, canvasAspect)
@@ -277,22 +311,96 @@ public final class HardwareVideoExporter {
             return (targetW, targetH)
         }
 
-        /// The size of this project's export. A crop or a window slightly smaller than the chosen resolution keeps its
-        /// own pixels: 1920x1040 at 1080p would be enlarged by 4 %, which blurs all text (ADR-132).
+        /// The size of this project's export, exactly as it is written to the file.
         @MainActor
         public func outputPixelSize(for session: ProjectSession) -> (width: Int, height: Int) {
+            let output = sizeDetails(for: session).output
+            return (output.width, output.height)
+        }
+
+        /// How the size of this project's export comes about, for the export itself and for its explanation in the panel.
+        @MainActor
+        public func sizeDetails(for session: ProjectSession) -> ExportSizeDetails {
             let canvas = session.document.canvas
             let source = session.metadata.captureTarget.pixelSize
-            let chosen = outputPixelSize(canvasAspect: canvas.effectiveAspectRatio(
-                sourceWidth: Double(source.width), sourceHeight: Double(source.height)
-            ))
-            guard canvas.aspectRatioMode == .auto, canvas.paddingRatio < 0.0005, !session.usesDeviceMockup else { return chosen }
-            let ownW = Int((Double(source.width) * canvas.cropRect01.width).rounded())
-            let ownH = Int((Double(source.height) * canvas.cropRect01.height).rounded())
-            guard ownW >= 2, ownW.isMultiple(of: 2), ownH.isMultiple(of: 2),
-                  ownH < chosen.height, Double(ownH) >= Double(chosen.height) * 0.9 else { return chosen }
-            return (ownW, ownH)
+            let picture = PixelDimensions(
+                width: max(2, Int((Double(source.width) * canvas.cropRect01.width).rounded())),
+                height: max(2, Int((Double(source.height) * canvas.cropRect01.height).rounded()))
+            )
+            let atFullSize = MetalFrameCompositor.canvasSizeForOriginalPixels(session: session, picture: picture)
+            let fullSize = Self.evenSize(width: atFullSize.width, height: atFullSize.height)
+            var output: PixelDimensions
+            var rule = ExportSizeDetails.Rule.chosen
+            if isOriginalSize {
+                output = fullSize
+                let limit = originalSizeLimit
+                let scale = min(1.0,
+                                Double(limit.longestSide) / Double(max(output.width, output.height)),
+                                (Double(limit.pixels) / Double(output.width * output.height)).squareRoot())
+                if scale < 1.0 {
+                    rule = .limited(from: output)
+                    // Rounded down, so it stays under the limit.
+                    output = PixelDimensions(width: max(2, Int(Double(output.width) * scale) & ~1),
+                                             height: max(2, Int(Double(output.height) * scale) & ~1))
+                }
+            } else {
+                let chosen = outputPixelSize(canvasAspect: canvas.effectiveAspectRatio(
+                    sourceWidth: Double(source.width), sourceHeight: Double(source.height)
+                ))
+                output = PixelDimensions(width: chosen.width, height: chosen.height)
+                // A crop or a window slightly smaller than the chosen resolution keeps its own pixels: 1920x1040 at 1080p
+                // would be enlarged by 4 %, which blurs all text (ADR-132).
+                if canvas.aspectRatioMode == .auto, canvas.paddingRatio < 0.0005, !session.usesDeviceMockup,
+                   picture.width.isMultiple(of: 2), picture.height.isMultiple(of: 2),
+                   picture.height < chosen.height, Double(picture.height) >= Double(chosen.height) * 0.9 {
+                    rule = .keptOwnSize(insteadOf: output)
+                    output = picture
+                }
+            }
+            let screen = MetalFrameCompositor.baseScreenRect(
+                session: session, picture: picture, canvasSize: CGSize(width: output.width, height: output.height)
+            )
+            return ExportSizeDetails(recording: source, picture: picture, fullSize: fullSize, output: output, screenRect: screen, rule: rule)
         }
+
+        /// The largest video Original makes. H.264 stops at level 5.2 (4096x2304): above it there is no hardware encoder,
+        /// and many players refuse the file. A GIF stays at the size of its largest choice.
+        private var originalSizeLimit: (longestSide: Int, pixels: Int) {
+            switch format {
+            case .gif: return (1920, 1920 * 1080)
+            case .mp4 where mp4Codec != .h265: return (8192, 4096 * 2304)
+            case .mp4, .prores: return (8192, 8192 * 4320)
+            }
+        }
+
+        private static func evenSize(width: Double, height: Double) -> PixelDimensions {
+            PixelDimensions(width: max(2, Int((width / 2).rounded()) * 2), height: max(2, Int((height / 2).rounded()) * 2))
+        }
+    }
+
+    public struct ExportSizeDetails {
+        public enum Rule: Equatable {
+            /// The chosen height, or the full Original size.
+            case chosen
+            /// A crop close to the chosen height that is not enlarged (ADR-132).
+            case keptOwnSize(insteadOf: PixelDimensions)
+            /// Original, reduced to what the format allows.
+            case limited(from: PixelDimensions)
+        }
+
+        public let recording: PixelDimensions
+        /// What is left of the recording after the crop.
+        public let picture: PixelDimensions
+        /// The video when the recording keeps its own pixels: the picture plus everything around it.
+        public let fullSize: PixelDimensions
+        public let output: PixelDimensions
+        /// Where the recording is in the video, outside of zooms.
+        public let screenRect: CGRect
+        public let rule: Rule
+
+        /// Video pixels per recorded pixel.
+        public var scale: Double { Double(screenRect.width) / Double(max(1, picture.width)) }
+        public var keepsPixels: Bool { abs(Double(screenRect.width) - Double(picture.width)) < 0.5 }
     }
 
     // MARK: - 2. File Size & Export Time Estimators
@@ -326,9 +434,10 @@ public final class HardwareVideoExporter {
         config: ExportConfiguration,
         canvasAspect: Double,
         durationMs: Double,
-        hasAudio: Bool = false
+        hasAudio: Bool = false,
+        pixels: (width: Int, height: Int)? = nil
     ) -> String {
-        let (widthPx, heightPx) = config.outputPixelSize(canvasAspect: canvasAspect)
+        let (widthPx, heightPx) = pixels ?? config.outputPixelSize(canvasAspect: canvasAspect)
         let durationSec = max(0.5, durationMs / 1000.0)
         let fps = Double(config.fps)
 
@@ -425,10 +534,11 @@ public final class HardwareVideoExporter {
     public static func localizedEstimateExportDurationString(
         config: ExportConfiguration,
         canvasAspect: Double,
-        durationMs: Double
+        durationMs: Double,
+        pixels: (width: Int, height: Int)
     ) -> String {
         formatEstimatedDuration(
-            seconds: estimateExportSeconds(config: config, canvasAspect: canvasAspect, durationMs: durationMs),
+            seconds: estimateExportSeconds(config: config, canvasAspect: canvasAspect, durationMs: durationMs, pixels: pixels),
             localized: true
         )
     }
@@ -436,9 +546,10 @@ public final class HardwareVideoExporter {
     private static func estimateExportSeconds(
         config: ExportConfiguration,
         canvasAspect: Double,
-        durationMs: Double
+        durationMs: Double,
+        pixels: (width: Int, height: Int)? = nil
     ) -> Int {
-        let (widthPx, heightPx) = config.outputPixelSize(canvasAspect: canvasAspect)
+        let (widthPx, heightPx) = pixels ?? config.outputPixelSize(canvasAspect: canvasAspect)
         let durationSec = max(0.5, durationMs / 1000.0)
         let totalFrames = durationSec * Double(config.fps)
         let ratioTo4K = min(1.0, max(0.0, Double(widthPx * heightPx) / Double(3840 * 2160)))

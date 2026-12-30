@@ -2534,3 +2534,54 @@ Issue #7 asks for them. Windows has them since ADR-130.
 - **No keycap:** `TelemetryRecorder` leaves them out of `keys.jsonl`.
 - The tooltip of the recording bar does not get into the video: it takes over `sharingType = .none` from the bar, and a window like
   that stays out even when it opens after the start (measured on macOS 27).
+
+## 134. ADR-134: Export at the Original Size, and How a Size Comes About (macOS)
+
+Follow-up in issue #4: a crop of 1920x960 is below the 90 % rule of ADR-132, so 1080p enlarges it to 2160x1080 and text gets soft.
+Any fixed height resizes most recordings, and padding makes the difference larger.
+
+- **Original** is a fourth resolution. The recording keeps its own pixels, and padding, aspect ratio, device frame or the camera of a
+  split screen are added around it. The file can be larger than the recording. `resolutionHeight` 0 stands for it, also in MCP.
+- **Size:** the layout scales with the canvas, so it is measured once in a large canvas (`canvasSizeForOriginalPixels`) and scaled until
+  the recording is at 1:1, then rounded to an even size.
+- **1:1 snap** (`onSourcePixels`): a screen rect less than 1.5 px off the recording's size takes exactly that size, on whole pixels.
+  Without it the even canvas resamples everything by a fraction of a pixel.
+- **Limits:** H.264, also in Both: 4096 x 2304 pixels in total (level 5.2), longest side 8192. No hardware encoder on the test Mac
+  goes above it. HEVC and ProRes: 8192 x 4320. GIF: 1920 x 1080. A larger video is reduced as a whole.
+- **The choice is remembered** for the next export from the panel, not for GIF. The first default stays 4K. The rule of ADR-132 stays.
+- **Info button** behind the size: a popover shows the sum. Recording, crop, padding (share, then pixels on each side, in pixels of the
+  recording), full size, resize in percent, final video, and why. Every row has its own picture under the
+  pointer, and the picture repeats the number of the row:
+
+  | Row | Picture |
+  |---|---|
+  | none | the video, the recording in it, and the resize in percent |
+  | Your recording | the recording lit; with a crop, the whole recording alone, without the space around it |
+  | After crop | the cropped recording lit in the video |
+  | Aspect ratio | only the outline, with the ratio |
+  | Padding, Left and right, Top and bottom | the space on those sides lit |
+  | Full size | recording and space lit |
+  | Reduced to, Enlarged to | the video at its new size, the full size as a dashed outline |
+  | Final video | one solid piece at the final size, on the same scale as Full size |
+
+  At first the last four rows all lit up the whole video, so they looked the same.
+  The label is measured, there is no fixed limit: inside the picture, else inside with its title on two lines, else on the right.
+  The number never wraps.
+  `sizeDetails(for:)` gives both the exporter and the popover their numbers, so they cannot differ.
+- **Use HEVC:** a MacBook recording with padding goes past the H.264 limit, and H.264 is the default. The popover then has a button
+  that changes the codec, opens Advanced and stays open with the new sum. It is not there for HEVC, ProRes or GIF. The button is next
+  to its text: below it, the popover got too tall for the room under the info button and moved over the panel.
+- The first version showed the padding after the resize ("10 % (209px)") and the size of the recording inside the video. Nobody could
+  add that up, so every number before "Full size" is now unscaled.
+- The popover has a solid fill. Its material took the dimmed editor behind it and turned gray in the light appearance.
+
+| Project | Original |
+|---|---|
+| 1920x1080, crop 1920x960, Auto, no padding | 1920x960 |
+| 1920x1080, padding 10 %, 16:9 | 2304x1296 |
+| 1920x1080, crop 1920x960, padding 10 %, Auto | 2112x1152 |
+| 3456x2170, padding 10 %, Auto | 3890x2604 in HEVC, 3754x2512 (96 %) in H.264 |
+| 3840x2160, padding 10 %, 16:9 | 4608x2592 in HEVC, 4096x2304 (89 %) in H.264 |
+
+Real exports of a text recording against the recording (SSIM, luma): crop 960 at Original 0.996, at 1080p 0.986 (scaled back). The 4K
+project in HEVC 0.999. The file had the size shown in the panel each time. `--verify-motion` has `checkOriginalExportSize`.

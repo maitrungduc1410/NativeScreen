@@ -658,7 +658,7 @@ public final class MetalFrameCompositor {
                 height: sh
             )
             return SplitScreenStageGeometry(
-                screenRect: screenRect,
+                screenRect: onSourcePixels(screenRect, sourceSize: sourceScreenSize),
                 cameraRect: cameraRect,
                 zoomArea: zoomArea,
                 hasPadding: hasPadding,
@@ -697,7 +697,7 @@ public final class MetalFrameCompositor {
                 height: sh
             )
             return SplitScreenStageGeometry(
-                screenRect: screenRect,
+                screenRect: onSourcePixels(screenRect, sourceSize: sourceScreenSize),
                 cameraRect: cameraRect,
                 zoomArea: zoomArea,
                 hasPadding: hasPadding,
@@ -1112,12 +1112,46 @@ public final class MetalFrameCompositor {
             h = available.height
             w = h * aspect
         }
-        return CGRect(
+        return onSourcePixels(CGRect(
             x: canvas.midX - w * 0.5,
             y: canvas.midY - h * 0.5,
             width: w,
             height: h
+        ), sourceSize: sourceSize)
+    }
+
+    /// A screen within a pixel of the recording's own size takes exactly that size, on whole pixels, so it is copied
+    /// instead of resampled. The canvas has an even size, which leaves the fit slightly off (ADR-134).
+    private static func onSourcePixels(_ rect: CGRect, sourceSize: CGSize) -> CGRect {
+        guard abs(rect.width - sourceSize.width) < 1.5, abs(rect.height - sourceSize.height) < 1.5 else { return rect }
+        return CGRect(x: (rect.midX - sourceSize.width * 0.5).rounded(.down), y: (rect.midY - sourceSize.height * 0.5).rounded(.down),
+                      width: sourceSize.width, height: sourceSize.height)
+    }
+
+    /// Where the recording is in a canvas of this size, outside of zooms and timeline layouts. Bottom-left origin.
+    @MainActor
+    static func baseScreenRect(session: ProjectSession, picture: PixelDimensions, canvasSize: CGSize) -> CGRect {
+        let key = StageLayout.Key(
+            config: session.document.camera,
+            isFullscreenCamera: false,
+            isCameraVisible: session.document.camera.enabled && session.hasRecordedCamera
         )
+        return rawStageLayout(
+            key: key, session: session, canvasRect: CGRect(origin: .zero, size: canvasSize),
+            screenSourceSize: CGSize(width: picture.width, height: picture.height), zoomScale: 1
+        ).screenRect
+    }
+
+    /// The canvas in which the recording has exactly its own pixels, with the padding, the aspect ratio, the device frame
+    /// or the camera of a split screen around it. The layout scales with the canvas, so one measurement gives the size.
+    @MainActor
+    static func canvasSizeForOriginalPixels(session: ProjectSession, picture: PixelDimensions) -> CGSize {
+        let source = session.metadata.captureTarget.pixelSize
+        let aspect = max(0.2, session.document.canvas.effectiveAspectRatio(sourceWidth: Double(source.width), sourceHeight: Double(source.height)))
+        let reference = CGSize(width: 4320 * aspect, height: 4320)
+        let screen = baseScreenRect(session: session, picture: picture, canvasSize: reference)
+        let scale = CGFloat(picture.width) / max(1, screen.width)
+        return CGSize(width: reference.width * scale, height: reference.height * scale)
     }
 
     /// While zooming the rect changes every frame and can be far larger than the canvas, so the mask is not baked.

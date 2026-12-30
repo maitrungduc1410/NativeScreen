@@ -152,6 +152,16 @@ enum ProjectVerification {
         report["exportFrames"] = frameCount
         report["exportBytes"] = (try? FileManager.default.attributesOfItem(atPath: movie.path)[.size] as? NSNumber)?.intValue ?? 0
 
+        // The size the export panel shows must be the size of the file (ADR-134).
+        config.resolutionHeight = HardwareVideoExporter.ExportConfiguration.originalSize
+        let original = out.appendingPathComponent("export-original.mp4")
+        try await HardwareVideoExporter.exportProject(session: session, outputURL: original, config: config) { _ in }
+        let details = config.sizeDetails(for: session)
+        if let track = try await AVURLAsset(url: original).loadTracks(withMediaType: .video).first {
+            let size = try await track.load(.naturalSize)
+            report["originalSize"] = ["shown": [details.output.width, details.output.height], "file": [Int(size.width), Int(size.height)]]
+        }
+
         report["composeMs"] = try await timeComposition(session, out: out)
         return report
     }
