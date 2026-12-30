@@ -351,6 +351,7 @@ Menu bar items are app-wide, but almost every action belongs to one project wind
 ## 16. ADR-16: Light / Dark Appearance & Settings Window
 
 ### Decision
+- **Appearance on Windows** (`AppTheme`) has the same three choices, System by default. `AppTheme.Current` is always Light or Dark, never `Default`: many brushes are picked in code by it. System reads the background color of `UISettings` and follows `ColorValuesChanged`, which comes on a background thread, several times per change, and for a new accent color too, so it acts only when the look differs. Versions before this always saved "dark", also when the user never chose it. That cannot be told from a choice, so it stays Dark; only new installs start with System.
 - **Appearance** (`Settings > General`, also `⌘K > Switch to light/dark appearance`) sets `NSApp.appearance` (System / Light / Dark). The editor chrome was designed dark with white-at-opacity foregrounds over near-black surfaces, so it was converted to two adaptive tokens (`Views/Theme.swift`) instead of hand-picked light colors:
   - `Color.ink`: white in dark mode, near-black in light mode. Replaces chrome `.white` / `Color.white`.
   - `Color.surface(red:green:blue:)`: takes the existing dark surface color; light mode mirrors its lightness (`1 - L * 0.7`) and keeps the channel offsets, so a cool dark gray becomes a cool light gray. Dark mode renders exactly as before.
@@ -985,6 +986,12 @@ The anchor (playhead or cursor) lands in the same layout pass as the zoom: measu
   - **Waveforms:** the bitmap for each slice and voiceover is cached across rebuilds, keyed by everything except width. A zoom shows it stretched and re-rasterizes on a worker thread 90 ms after the width stops changing.
   - **Skim:** hover skim pauses for 150 ms after each wheel zoom step.
   - **Still to do:** the window's own resize still rebuilds the tree.
+
+**Values in the blocks (Windows).** A slider drag is a non-structural edit: it does not rebuild the timeline. The level of a zoom and the
+volume of a voiceover are written in their blocks, so they stayed old until the next rebuild, such as moving the block. Each such block now
+registers a refresh (`TimelineView.RefreshBlockValues`) that sets the text and the dimming only. A new value shown in a block needs one too.
+A zoom at 100% is dimmed as on macOS (`scale <= 1.01`), and dimmed blocks have an opacity of 0.5 on both. In the inspector, a closure must read
+the current document: the `zoom` it was built with is an old copy after the first step of a drag.
 
 ---
 
@@ -2585,3 +2592,24 @@ Any fixed height resizes most recordings, and padding makes the difference large
 
 Real exports of a text recording against the recording (SSIM, luma): crop 960 at Original 0.996, at 1080p 0.986 (scaled back). The 4K
 project in HEVC 0.999. The file had the size shown in the panel each time. `--verify-motion` has `checkOriginalExportSize`.
+
+**Windows** (`ExportSettings.SizeDetails`, `StageLayoutEngine.BaseScreenRect`, `ExportSizePopover`): the same, with three differences.
+
+- **H.264 is limited by blocks, not only by pixels.** Level 5.2 allows 36864 blocks of 16x16, and a started block counts. 3754x2512 has
+  fewer pixels than 4096x2304 but 36895 blocks. The AMD encoder (Radeon Pro 5500M) gives no error there, it hangs, and the export never
+  ends. So the size shrinks until the blocks fit: the 3456x2170 project is 3744x2506 on Windows. Sizes wider than 4096 are safe: Windows
+  gives them to its software encoder. Never go back to the pixel limit alone.
+- **HEVC encoders differ.** The same card stops at 4096 on the longer side, 4096x4096 works. Original asks for the full size first. When
+  the try-out of ADR-129 says no, the limit becomes 4096 a side, then 4096x2304 pixels. The panel, the popover and the exporter share the
+  answers (`HevcSizeProbe`), so they agree. There the 4K project with 10 % padding is 4096x2304 in HEVC too, and "Use HEVC" is not
+  offered, since it would gain nothing.
+- **A camera-only picture that fills the canvas** has no padding around it, so Original is measured with the filling rect. With the
+  fitted rect, a padding of 10 % would enlarge the picture to 120 %.
+
+The picture in the popover is drawn and moved by the compositor (`ShapeVisual`), not by XAML storyboards. With storyboards the pieces moved
+in whole pixels and skipped frames, and a second motion started from the first size: from "Reduced to" to "Final video" the frame jumped back
+to the full size and shrank again. A compositor animation starts where the piece is. The clip uses the geometry of the frame itself, so the
+border and the content cannot come apart. Measured on a 60 fps screen recording: one step per frame, and no movement between those two rows.
+
+SSIM of real exports against the recording (luma): crop 960 at Original 0.9998 (H.264) and 0.9999 (HEVC), at 1080p 0.990 (scaled back),
+with 10 % padding 0.9998, 3456x2170 with padding in HEVC 0.9999.

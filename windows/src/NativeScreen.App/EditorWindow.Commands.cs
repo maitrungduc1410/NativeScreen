@@ -203,7 +203,7 @@ public sealed partial class EditorWindow
         }
 
         var dark = AppTheme.Current != ElementTheme.Light;
-        Add("Editor", dark ? "Switch to light appearance" : "Switch to dark appearance", "", () => AppTheme.Set(dark ? ElementTheme.Light : ElementTheme.Dark));
+        Add("Editor", dark ? "Switch to light appearance" : "Switch to dark appearance", "", () => AppTheme.Set(dark ? AppTheme.Light : AppTheme.Dark));
         Add("Editor", "Toggle split", "", () => ToggleSplit(this, new RoutedEventArgs()), "Alt");
         Add("Editor", "Split at current time", "", SplitAtPlayhead, "C");
         Add("Editor", "Crop", "", () => OpenCrop(this, new RoutedEventArgs()));

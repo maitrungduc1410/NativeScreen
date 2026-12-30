@@ -886,7 +886,8 @@ public sealed class SpringTrajectorySolver
             var targetW = targetScale;
             var targetX = 0.5 - focusX * targetScale;
             var targetY = 0.5 - focusY * targetScale;
-            if (!loupeNow && document.Motion.AvoidEmptyBoundsWhenZooming && targetScale > 1.0001)
+            // Also at 100%, where the only position without an empty edge is the unzoomed one (spec/03 §3.3).
+            if (!loupeNow && document.Motion.AvoidEmptyBoundsWhenZooming)
             {
                 var minOrigin = 1 - targetScale;
                 targetX = Math.Min(0, Math.Max(minOrigin, targetX));

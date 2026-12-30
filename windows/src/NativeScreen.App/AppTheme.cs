@@ -1,15 +1,18 @@
 using System.Text.Json;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace NativeScreen.App;
 
 /// <summary>Settings stored in settings.json of the user data folder (<see cref="NativeScreen.Core.UserDataFolder"/>).</summary>
 public sealed class AppSettings
 {
-    public string Appearance { get; set; } = "dark";
+    /// <summary>One of <see cref="AppTheme.Choices"/>.</summary>
+    public string Appearance { get; set; } = AppTheme.System;
     public List<string> RecentProjects { get; set; } = [];
     public bool AutosaveEnabled { get; set; } = true;
     public int CountdownSeconds { get; set; } = 3;
@@ -85,6 +88,9 @@ public sealed class AppSettings
     /// <summary>The user rated from the prompt, so it never shows again.</summary>
     public bool ReviewSubmitted { get; set; }
 
+    /// <summary>The resolution of the last video exported from the export panel (spec/06 ADR-134).</summary>
+    public int? LastExportResolution { get; set; }
+
     /// <summary>What Quick export uses, and what agents start from with useQuickExportSettings.</summary>
     public NativeScreen.Core.ExportSettings QuickExport { get; set; } = new();
 
@@ -135,16 +141,64 @@ public static class AppTheme
 {
     private static readonly List<WeakReference<Window>> Windows = [];
 
-    public static ElementTheme Current { get; private set; } =
-        AppSettings.Shared.Appearance == "light" ? ElementTheme.Light : ElementTheme.Dark;
+    public const string System = "system";
+    public const string Light = "light";
+    public const string Dark = "dark";
+
+    /// <summary>The values of <see cref="AppSettings.Appearance"/>, in the order of the Settings window.</summary>
+    public static readonly string[] Choices = [System, Light, Dark];
+
+    // Kept for the life of the process: its event stops when the object is collected.
+    private static readonly UISettings WindowsColors = new();
+
+    /// <summary>The look on screen, never Default: many brushes are picked in code by it.</summary>
+    public static ElementTheme Current { get; private set; } = Resolve(AppSettings.Shared.Appearance);
 
     public static event Action? Changed;
 
-    public static void Set(ElementTheme theme)
+    public static void Set(string choice)
+    {
+        AppSettings.Shared.Appearance = choice;
+        AppSettings.Shared.Save();
+        Show(Resolve(choice));
+    }
+
+    /// <summary>Changes the look with Windows while the setting is System. Called once, on the UI thread.</summary>
+    public static void FollowWindows(DispatcherQueue dispatcher) =>
+        // Comes on a background thread, several times per change, and for a new accent color too.
+        WindowsColors.ColorValuesChanged += (_, _) => dispatcher.TryEnqueue(() =>
+        {
+            var theme = Resolve(AppSettings.Shared.Appearance);
+            if (theme != Current)
+            {
+                Show(theme);
+            }
+        });
+
+    private static ElementTheme Resolve(string choice) => choice switch
+    {
+        Light => ElementTheme.Light,
+        System => IsWindowsLight() ? ElementTheme.Light : ElementTheme.Dark,
+        _ => ElementTheme.Dark
+    };
+
+    /// <summary>Settings > Personalization > Colors > default app mode. The background color also covers high contrast.</summary>
+    private static bool IsWindowsLight()
+    {
+        try
+        {
+            var background = WindowsColors.GetColorValue(UIColorType.Background);
+            return background.R + background.G + background.B > 382;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static void Show(ElementTheme theme)
     {
         Current = theme;
-        AppSettings.Shared.Appearance = theme == ElementTheme.Light ? "light" : "dark";
-        AppSettings.Shared.Save();
         foreach (var reference in Windows)
         {
             if (reference.TryGetTarget(out var window))

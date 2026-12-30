@@ -1219,7 +1219,7 @@ internal sealed class McpToolbox
                 ["launchAtLogin"] = false,
                 ["allowedValues"] = new JsonObject
                 {
-                    ["appearance"] = new JsonArray("dark", "light"),
+                    ["appearance"] = new JsonArray(AppTheme.Choices.Select(item => (JsonNode)item).ToArray()),
                     ["language"] = new JsonArray(new[] { "system" }.Concat(Loc.Languages.Select(item => item.Id)).Select(item => (JsonNode)item).ToArray())
                 }
             },
@@ -1257,7 +1257,7 @@ internal sealed class McpToolbox
 
         // Everything is checked first, so a bad value changes nothing.
         var appearance = general.String("appearance");
-        if (appearance is not null and not ("dark" or "light"))
+        if (appearance is not null && !AppTheme.Choices.Contains(appearance))
         {
             throw new McpToolException($"Unknown appearance {appearance}.");
         }
@@ -1288,7 +1288,7 @@ internal sealed class McpToolbox
 
         if (appearance is not null)
         {
-            AppTheme.Set(appearance == "light" ? Microsoft.UI.Xaml.ElementTheme.Light : Microsoft.UI.Xaml.ElementTheme.Dark);
+            AppTheme.Set(appearance);
         }
 
         if (language is not null)
@@ -1417,7 +1417,7 @@ internal sealed class McpToolbox
 
         // Before the file it replaces is deleted.
         var source = editor.McpExportSource();
-        if (!await CodecPasses.CanEncodeAsync(settings, source.OutputSize(settings)))
+        if (!await CodecPasses.CanEncodeAsync(settings, () => source.OutputSize(settings)))
         {
             throw new McpToolException("This PC cannot encode HEVC at this size. Set mp4Codec to h264.");
         }

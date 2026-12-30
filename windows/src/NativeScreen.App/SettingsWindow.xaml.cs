@@ -49,6 +49,8 @@ public sealed partial class SettingsWindow : Window
         // The status follows the server while the window is open; the handler is removed when it closes.
         McpServer.Shared.Changed += RefreshAgentStatus;
         AppUpdater.Shared.Changed += RefreshUpdates;
+        // Windows or the command menu can change the look while this window is open.
+        AppTheme.Changed += Refresh;
         Closed += WindowClosed;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragBar);
@@ -62,6 +64,7 @@ public sealed partial class SettingsWindow : Window
         Closed -= WindowClosed;
         McpServer.Shared.Changed -= RefreshAgentStatus;
         AppUpdater.Shared.Changed -= RefreshUpdates;
+        AppTheme.Changed -= Refresh;
     }
 
     private void Refresh()
@@ -95,8 +98,9 @@ public sealed partial class SettingsWindow : Window
     {
         Heading("Appearance");
         Options(
-            ("Dark", AppTheme.Current == ElementTheme.Dark, () => AppTheme.Set(ElementTheme.Dark)),
-            ("Light", AppTheme.Current == ElementTheme.Light, () => AppTheme.Set(ElementTheme.Light)));
+            ("System", AppSettings.Shared.Appearance == AppTheme.System, () => AppTheme.Set(AppTheme.System)),
+            ("Light", AppSettings.Shared.Appearance == AppTheme.Light, () => AppTheme.Set(AppTheme.Light)),
+            ("Dark", AppSettings.Shared.Appearance == AppTheme.Dark, () => AppTheme.Set(AppTheme.Dark)));
         Heading("Language");
         var languages = new ComboBox { MinWidth = 220 };
         A11y.Name(languages, "Language");

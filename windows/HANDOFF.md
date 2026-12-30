@@ -43,6 +43,9 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
   on macOS, so they do not cover this case.
 
 ### Verifier (Windows)
+- **Result:** PASS. The condition is removed and the check ported (`AZoomAt100PercentKeepsThePictureInPlace`, Auto and Manual, with and
+  without `Instant animation`). All other motion tests and the conformance fixtures pass unchanged.
+- **Not checked by hand:** dragging "Zoom level" to 100% in the editor.
 
 ## 2026-12-30, Original export size and the explanation of a size (ADR-134)
 
@@ -82,6 +85,20 @@ Shared log between the **writer** (macOS) and the **verifier** (Windows). Newest
   little room for the label, so its number gets smaller there.
 
 ### Verifier (Windows)
+- **Result:** PASS, ported in full. Core 505, Rendering 93 and Media 53 tests pass.
+  `checkOriginalExportSize` is `OriginalExportSizeTests` and `AnOriginalExportKeepsEveryPixel` (eight layouts, no gray pixel).
+- **Real exports** of text recordings: 1920x960 (H.264, HEVC, GIF), 2112x1152 with 10 % padding, 3890x2604 in HEVC. Each file has the size
+  of the panel. SSIM 0.9998 or better.
+- **Please check on macOS, the H.264 limit:** 3754x2512 is over level 5.2. The level counts started blocks of 16x16: 36895, and 36864
+  are allowed. The AMD encoder hangs on it without an error. Windows now limits the blocks too and gives 3744x2506 (ADR-134).
+- **Please check on macOS, camera-only recordings that fill the canvas:** `baseScreenRect` uses the fitted rect, but the picture ignores
+  the padding. With 10 % padding, Original should enlarge it to 120 %. Windows measures the filling rect.
+- **HEVC here** (AMD) stops at 4096 on the longer side. Original then takes a smaller size, see ADR-134.
+- **Popover** looked at in English, Russian and Arabic (dark) and French (light), with 720p, a crop, a narrow recording (label outside) and
+  "Use HEVC". Without room below the button it opens on the left and covers part of the Resolution column.
+- **Differences:** Settings, Quick export has no controls on Windows, so there is no Original there; agents can set it. The File and
+  Clipboard buttons are a little wider, their text was cut off in Russian.
+- **Not checked:** an Intel or NVIDIA encoder, and the popover in the other languages.
 
 ## 2026-12-29, macOS has the recording keys too (ADR-133)
 

@@ -6,6 +6,10 @@ public sealed class ExportSettings
 {
     public ExportFormat Format { get; set; } = ExportFormat.Mp4;
     public int Fps { get; set; } = 60;
+    /// <summary><see cref="ResolutionHeight"/> of the Original choice: the recording keeps its own pixels (spec/06 ADR-134).</summary>
+    public const int OriginalSize = 0;
+
+    /// <summary>The height of the video, or <see cref="OriginalSize"/>.</summary>
     public int ResolutionHeight { get; set; } = 2160;
     public ExportCompression Compression { get; set; } = ExportCompression.Studio;
     public Mp4CodecOption Mp4Codec { get; set; } = Mp4CodecOption.H264;
@@ -26,7 +30,7 @@ public sealed class ExportSettings
         }
 
         var enabled = EnabledHeights();
-        if (!enabled.Contains(ResolutionHeight))
+        if (!IsResolutionEnabled(ResolutionHeight))
         {
             var lower = enabled.OrderByDescending(height => height).FirstOrDefault(height => height <= ResolutionHeight);
             ResolutionHeight = lower != 0 ? lower : enabled.Count == 0 ? 1080 : enabled[0];
@@ -42,25 +46,102 @@ public sealed class ExportSettings
     }
 
     /// <summary>
-    /// The size of this project's export. A crop or a window slightly smaller than the chosen resolution keeps its own
-    /// pixels: 1920x1040 at 1080p would be enlarged by 4 %, which blurs all text (spec/06 ADR-132).
+    /// The size of this project's export, exactly as it is written to the file, and how it comes about. A camera-only
+    /// picture never gets a device frame (spec/06 ADR-77).
     /// </summary>
-    public (int Width, int Height) OutputSize(ProjectDocument document, double sourceWidth, double sourceHeight, bool cameraOnly = false)
+    public ExportSizeDetails SizeDetails(ProjectDocument document, double sourceWidth, double sourceHeight, bool hasCamera = false, bool cameraOnly = false, HevcSizeProbe? hevc = null)
     {
+        static int Whole(double value) => Math.Max(2, (int)Math.Round(value, MidpointRounding.AwayFromZero));
+        static int Even(double value) => Math.Max(2, (int)Math.Round(value / 2, MidpointRounding.AwayFromZero) * 2);
         var canvas = document.Canvas;
-        var chosen = OutputSize(canvas.EffectiveAspectRatio(sourceWidth, sourceHeight));
-        // A camera-only picture never gets a device frame (spec/06 ADR-77).
-        if (canvas.AspectRatioMode != AspectRatioMode.Auto || canvas.PaddingRatio >= 0.0005 || document.FrameStyle.DeviceMockup.Enabled && !cameraOnly)
+        var picture = (Width: Whole(sourceWidth * canvas.CropRect01.Width), Height: Whole(sourceHeight * canvas.CropRect01.Height));
+        var aspect = canvas.EffectiveAspectRatio(sourceWidth, sourceHeight);
+        PixelRect Screen(double width, double height) => StageLayoutEngine.BaseScreenRect(document, width, height, picture.Width, picture.Height, hasCamera, cameraOnly);
+
+        // The layout scales with the canvas, so one measurement in a large one gives the size at which the picture is 1:1.
+        const double reference = 4320;
+        var safe = Math.Max(0.2, aspect);
+        var share = picture.Width / Math.Max(1, Screen(reference * safe, reference).Width);
+        var full = (Width: Even(reference * safe * share), Height: Even(reference * share));
+
+        var output = full;
+        var insteadOf = full;
+        var rule = ExportSizeRule.Chosen;
+        if (IsOriginalSize())
         {
-            return chosen;
+            foreach (var (longestSide, pixels, blocks) in OriginalSizeLimits())
+            {
+                var scale = Math.Min(1, Math.Min(longestSide / (double)Math.Max(full.Width, full.Height), Math.Sqrt(pixels / ((double)full.Width * full.Height))));
+                output = Reduced(full, scale);
+                while (Blocks(output) > blocks)
+                {
+                    // One pair of pixels less on the longer side, the other one follows.
+                    scale = (Math.Max(output.Width, output.Height) - 2 + 0.01) / Math.Max(full.Width, full.Height);
+                    output = Reduced(full, scale);
+                }
+
+                rule = scale < 1 ? ExportSizeRule.Limited : ExportSizeRule.Chosen;
+                if (hevc?.Invoke(output.Width, output.Height, Fps) != false)
+                {
+                    break;
+                }
+            }
+        }
+        else
+        {
+            output = OutputSize(aspect);
+            // A crop or a window slightly smaller than the chosen resolution keeps its own pixels: 1920x1040 at 1080p would be
+            // enlarged by 4 %, which blurs all text (spec/06 ADR-132).
+            if (canvas.AspectRatioMode == AspectRatioMode.Auto && canvas.PaddingRatio < 0.0005 && (!document.FrameStyle.DeviceMockup.Enabled || cameraOnly)
+                && picture.Width % 2 == 0 && picture.Height % 2 == 0 && picture.Height < output.Height && picture.Height >= output.Height * 0.9)
+            {
+                insteadOf = output;
+                output = picture;
+                rule = ExportSizeRule.KeptOwnSize;
+            }
         }
 
-        var width = (int)Math.Round(sourceWidth * canvas.CropRect01.Width, MidpointRounding.AwayFromZero);
-        var height = (int)Math.Round(sourceHeight * canvas.CropRect01.Height, MidpointRounding.AwayFromZero);
-        return width >= 2 && width % 2 == 0 && height % 2 == 0 && height < chosen.Height && height >= chosen.Height * 0.9
-            ? (width, height)
-            : chosen;
+        return new ExportSizeDetails((Whole(sourceWidth), Whole(sourceHeight)), picture, full, output, Screen(output.Width, output.Height), rule, insteadOf);
     }
+
+    // Rounded down, so it stays under the limit.
+    private static (int Width, int Height) Reduced((int Width, int Height) size, double scale) =>
+        scale < 1 ? (Math.Max(2, (int)(size.Width * scale) & ~1), Math.Max(2, (int)(size.Height * scale) & ~1)) : size;
+
+    private static int Blocks((int Width, int Height) size) => (size.Width + 15) / 16 * ((size.Height + 15) / 16);
+
+    /// <summary>
+    /// The largest video Original makes. H.264 stops at the picture size of level 5.2 (4096x2304), which counts started
+    /// blocks of 16x16: 3754x2512 has fewer pixels but more blocks, and an AMD encoder hangs on it. Many players refuse a
+    /// larger file too. A GIF stays at the size of its largest choice. HEVC encoders differ, and many stop at 4096 a side: the
+    /// next limit counts when this PC says no to the size of the one before.
+    /// </summary>
+    private (int LongestSide, long Pixels, int Blocks)[] OriginalSizeLimits() => Format switch
+    {
+        ExportFormat.Gif => [(1920, 1920 * 1080, int.MaxValue)],
+        ExportFormat.Mp4 when Mp4Codec != Mp4CodecOption.H265 => [(8192, 4096 * 2304, 4096 * 2304 / 256)],
+        ExportFormat.Mp4 => [(8192, 8192 * 4320, int.MaxValue), (4096, 4096 * 4096, int.MaxValue), (4096, 4096 * 2304, int.MaxValue)],
+        _ => [(8192, 8192 * 4320, int.MaxValue)]
+    };
+
+    // A method, not a property: settings are written to JSON, where only the height belongs.
+    public bool IsOriginalSize() => ResolutionHeight == OriginalSize;
+
+    /// <summary>The choices of the export panel.</summary>
+    public List<int> ResolutionChoices() => [.. Heights(Format), OriginalSize];
+
+    public bool IsResolutionEnabled(int height) => height == OriginalSize || EnabledHeights().Contains(height);
+
+    /// <summary>"4K", "1080p", or the catalog key "Original".</summary>
+    public static string ResolutionLabel(int height) => height switch
+    {
+        OriginalSize => "Original",
+        2160 => "4K",
+        _ => $"{height}p"
+    };
+
+    /// <summary>For the logs, in English.</summary>
+    public string ResolutionLogLabel() => IsOriginalSize() ? "original size" : $"{ResolutionHeight}p";
 
     public List<int> EnabledHeights()
     {
@@ -112,9 +193,9 @@ public static class ExportEstimator
         return Math.Max(600_000, (int)Math.Round(bpp * refPixels * 60.0 * pixelScale * fpsScale * codecFactor, MidpointRounding.AwayFromZero));
     }
 
-    public static string SizeString(ExportSettings config, double aspect, double durationMs, bool hasAudio = false)
+    public static string SizeString(ExportSettings config, double aspect, double durationMs, bool hasAudio = false, (int Width, int Height)? pixels = null)
     {
-        var (width, height) = config.OutputSize(aspect);
+        var (width, height) = pixels ?? config.OutputSize(aspect);
         var seconds = Math.Max(0.5, durationMs / 1000.0);
         if (config.Format == ExportFormat.Mp4)
         {
@@ -170,9 +251,9 @@ public static class ExportEstimator
         return minutes % 60 > 0 ? hours + " " + Unit(minutes % 60, "1 minute", "%@ minutes") : hours;
     }
 
-    public static int DurationSeconds(ExportSettings config, double aspect, double durationMs)
+    public static int DurationSeconds(ExportSettings config, double aspect, double durationMs, (int Width, int Height)? pixels = null)
     {
-        var (width, height) = config.OutputSize(aspect);
+        var (width, height) = pixels ?? config.OutputSize(aspect);
         var seconds = Math.Max(0.5, durationMs / 1000.0);
         var frames = seconds * config.Fps;
         var ratio = Math.Clamp((double)width * height / (3840.0 * 2160.0), 0, 1);

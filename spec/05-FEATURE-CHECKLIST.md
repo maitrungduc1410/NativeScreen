@@ -111,7 +111,7 @@
   - [x] **Windows:** the same.
 - [x] **Original export size (macOS):** the recording keeps its pixels, padding is added around it. An info button explains every size
   (`spec/06` ADR-134).
-  - [ ] **Windows:** the same.
+  - [x] **Windows:** the same.
 - [x] **Remove all zoom ranges / Remove all shortcuts (macOS):** in the segment's context menu and the command menu, one undo step.
   - [x] **Windows:** the same.
 - [x] **Reel Mode Safe-Zone Overlay:** Interactive TikTok, Instagram Reels & YouTube Shorts safe-zone preview overlay.
@@ -119,7 +119,7 @@
 - [x] **Command Menu (`⌘K`):** Global searchable command palette (`CommandMenuOverlayView`) with keyboard navigation across all editor actions.
 - [x] **Pure AppKit Zero-Lag Tooltips:** Borderless floating `NSPanel` rendered via `PureAppKitTooltipCalloutView` (`< 0.02ms` draw time, zero `NSHostingView` overhead during 120Hz playback).
 - [x] **Native Menu Bar:** `File` (Open recent, Open project, Open last project, Show previous projects, Create project from video, Import preset, Save, Save as, Show project in Finder, Remove project), `Edit` (Undo/Redo, Cut/Copy/Paste/Delete routed to text fields or the timeline selection), `Record` (New recording, Record display/window/area, `After Recording` action, Automatically create zooms), `Export` (Export, Quick export to clipboard/file, Show previous clipboard exports, Extract raw recording files, Export current frame as image), `View` (inspector tabs, waveform, loop playback, scrollbar, sidebar/timeline visibility, recording widget), `Window` (Reset windows positions). `Create interactive showcase project` lives in `File`.
-- [x] **Settings window** (General, Recording, Editing, Quick export, Shortcuts) and **light / dark appearance** (Settings + command menu).
+- [x] **Settings window** (General, Recording, Editing, Quick export, Shortcuts) and **system / light / dark appearance** (Settings + command menu; macOS and Windows).
 - [ ] Customizable and global (system-wide) keyboard shortcuts.
   - [x] **macOS:** `Control+Shift+F` finishes and `Control+Shift+P` pauses a recording from any app (`spec/06` ADR-133).
   - [x] **Windows:** `Ctrl+Shift+F` finishes and `Ctrl+Shift+P` pauses a recording from any app (`spec/06` ADR-130).
@@ -167,7 +167,7 @@
   - [x] Edit by transcript screenshot (a voice take on the demo page, `tools/demo-driver/takes/transcript.json`).
   - [x] AI agent demo video (a real agent session next to the editor, area recording, private text masked).
   - [x] Windows editor screenshot.
-- [x] **Fix (macOS):** a zoom at 100% moved the picture toward the cursor and showed the background; it now looks like no zoom (`spec/03` §3.3).
+- [x] **Fix (macOS, Windows):** a zoom at 100% moved the picture toward the cursor and showed the background; it now looks like no zoom (`spec/03` §3.3).
 - [x] **Fix:** MCP tools reject unknown arguments and enforce `required` (`spec/06` ADR-52).
 - [x] **Fix:** a mask added inside a zoom appeared away from the drag; masks are now created and edited under the zoom on screen (`spec/06` ADR-55).
 - [x] Solid masks have a color: swatch picker and hex field in the mask inspector (`solidColor`, optional).

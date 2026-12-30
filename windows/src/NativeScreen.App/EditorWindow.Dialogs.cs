@@ -45,7 +45,7 @@ public sealed partial class EditorWindow
 
         exportSettings.Normalize();
         ExportCard.Background = Ui.Pal("SurfaceModal");
-        ExportCard.Width = 740;
+        ExportCard.Width = 812;
         ExportCard.Height = double.NaN;
         ExportCard.Padding = new Thickness(28, 26, 28, 26);
         ExportBody.Spacing = 26;
@@ -54,6 +54,7 @@ public sealed partial class EditorWindow
         ExportBody.Children.Add(ExportColumns(ResolutionSection(), exportSettings.Format == ExportFormat.Gif ? GifSection() : CompressionSection()));
         ExportBody.Children.Add(ExportFooter());
         ExportOverlay.Visibility = Visibility.Visible;
+        ReopenSizePopover();
     }
 
     /// <summary>The estimated export time in the UI language, built from the same unit keys as macOS ("2 phút", "1 giờ 5 phút").</summary>
@@ -63,7 +64,7 @@ public sealed partial class EditorWindow
     private static Grid ExportColumns(UIElement left, UIElement right)
     {
         var grid = new Grid { ColumnSpacing = 36 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(224) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(296) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.Children.Add(left);
         Grid.SetColumn((FrameworkElement)right, 1);
@@ -170,17 +171,18 @@ public sealed partial class EditorWindow
     private StackPanel ResolutionSection()
     {
         var section = ExportSection("Resolution", "");
-        var enabled = exportSettings.EnabledHeights();
-        section.Children.Add(PillRow(ExportSettings.Heights(exportSettings.Format)
-            .Select(height =>
-            {
-                var chosen = height;
-                return ExportPill(height == 2160 ? "4K" : $"{height}p", exportSettings.ResolutionHeight == height, enabled.Contains(height) ? ExportChange(() => exportSettings.ResolutionHeight = chosen) : null);
-            })
+        section.Children.Add(PillRow(exportSettings.ResolutionChoices()
+            .Select(height => ExportPill(ExportSettings.ResolutionLabel(height), exportSettings.ResolutionHeight == height, exportSettings.IsResolutionEnabled(height) ? ExportChange(() => exportSettings.ResolutionHeight = height) : null))
             .ToArray()));
+        if (exportSettings.Format == ExportFormat.Mp4 && exportSettings.Mp4Codec == Mp4CodecOption.H265)
+        {
+            // A no from the encoder makes Original smaller.
+            _ = KnownHevcSupport();
+        }
+
         var (width, height) = ExportSize();
-        section.Children.Add(Ui.Text($"{width}px × {height}px", 12.5, "Ink45"));
-        if (exportSettings.Format == ExportFormat.Gif && exportSettings.ResolutionHeight >= 1080)
+        section.Children.Add(ExportSizeLine(width, height));
+        if (exportSettings.Format == ExportFormat.Gif && height >= 1080)
         {
             section.Children.Add(Ui.Text("Will result in a large file size", 12.5, "Ink60"));
         }
@@ -256,15 +258,14 @@ public sealed partial class EditorWindow
     private Button CodecPill(string title, Mp4CodecOption codec, bool enabled = true) =>
         ExportPill(title, exportSettings.Mp4Codec == codec, enabled ? ExportChange(() => exportSettings.Mp4Codec = codec) : null);
 
-    private (int Width, int Height) ExportSize() => exportSettings.OutputSize(session.Document, source.SourceWidth, source.SourceHeight, session.IsCameraOnly);
-
     /// <summary>
     /// Whether HEVC works at the chosen size, or null while it is being tried; the settings are drawn again with the answer.
     /// A saved HEVC choice stays selected and is refused at the start: the codec is never changed silently.
     /// </summary>
     private bool? KnownHevcSupport()
     {
-        var (width, height) = ExportSize();
+        // With H.264 chosen, the question is what HEVC would do.
+        var (width, height) = exportSettings.Mp4Codec == Mp4CodecOption.H264 ? SizeDetails(CopySettings(Mp4CodecOption.H265)).Output : ExportSize();
         if (HevcEncoder.Known(width, height, exportSettings.Fps) is { } known)
         {
             return known;
@@ -315,7 +316,7 @@ public sealed partial class EditorWindow
         footer.Children.Add(new Border { Height = 1, Background = Ui.Pal("Ink10") });
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(236) });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -343,8 +344,8 @@ public sealed partial class EditorWindow
         footer.Children.Add(row);
 
         var aspect = session.Document.Canvas.EffectiveAspectRatio(source.SourceWidth, source.SourceHeight);
-        var time = ExportEstimator.DurationSeconds(exportSettings, aspect, session.DurationMs);
-        var size = ExportEstimator.SizeString(exportSettings, aspect, session.DurationMs);
+        var time = ExportEstimator.DurationSeconds(exportSettings, aspect, session.DurationMs, ExportSize());
+        var size = ExportEstimator.SizeString(exportSettings, aspect, session.DurationMs, pixels: ExportSize());
         // A filled-in sentence has no catalog entry: translate the pattern, then fill it.
         var estimate = Ui.Text(Loc.F("Estimation: Export time %@, Output size %@", LocalizedDuration(time), size), 12.5, "Ink45");
         estimate.HorizontalAlignment = HorizontalAlignment.Right;
@@ -367,7 +368,7 @@ public sealed partial class EditorWindow
             return;
         }
 
-        if (!await CodecPasses.CanEncodeAsync(exportSettings, ExportSize()))
+        if (!await CodecPasses.CanEncodeAsync(exportSettings, ExportSize))
         {
             CrashLog.Note("export refused: no HEVC encoder for this size");
             ShowToast(NoHevcMessage);
@@ -377,6 +378,11 @@ public sealed partial class EditorWindow
         if (closed)
         {
             return;
+        }
+
+        if (fromSettings)
+        {
+            RememberExportResolution();
         }
 
         var gif = exportSettings.Format == ExportFormat.Gif;
@@ -418,7 +424,7 @@ public sealed partial class EditorWindow
         var cancel = new CancellationTokenSource();
         var showShare = BeginExportOverlay(cancel);
         var settings = CopySettings(exportSettings.Mp4Codec);
-        CrashLog.Note($"export started ({settings.Format}, {settings.ResolutionHeight}p, {settings.Fps} fps, file)");
+        CrashLog.Note($"export started ({settings.Format}, {settings.ResolutionLogLabel()}, {settings.Fps} fps, file)");
         var encoding = Encode(new ProjectExporter(CurrentExportSource()), settings, artifacts.PrimaryPath, showShare, cancel.Token);
         var settingsBack = false;
         try
@@ -548,7 +554,7 @@ public sealed partial class EditorWindow
         var cancel = new CancellationTokenSource();
         var showShare = BeginExportOverlay(cancel);
         var placed = false;
-        CrashLog.Note($"export started ({exportSettings.Format}, {exportSettings.ResolutionHeight}p, {exportSettings.Fps} fps)");
+        CrashLog.Note($"export started ({exportSettings.Format}, {exportSettings.ResolutionLogLabel()}, {exportSettings.Fps} fps)");
         try
         {
             var hevcFailure = await Encode(new ProjectExporter(CurrentExportSource()), CopySettings(exportSettings.Mp4Codec), filePath, showShare, cancel.Token);

@@ -168,6 +168,7 @@ internal sealed class TimelineView
     }
 
     private readonly List<WaveImage> waveImages = [];
+    private readonly List<Action> blockValues = [];
     private readonly Dictionary<string, WaveCache> waveCache = [];
     private DispatcherQueueTimer? sharpenTimer;
     private readonly List<(BlockGrid Block, double SourceStart, double SourceEnd)> followers = [];
@@ -235,6 +236,15 @@ internal sealed class TimelineView
     }
 
     /// <summary>A volume slider moved. Only the waves it changed are drawn again.</summary>
+    /// <summary>For an edit that moves nothing, such as a slider drag: the values the blocks show, without a rebuild.</summary>
+    public void RefreshBlockValues()
+    {
+        foreach (var refresh in blockValues)
+        {
+            refresh();
+        }
+    }
+
     public void RefreshWaveformVolumes()
     {
         foreach (var wave in waveImages)
@@ -438,6 +448,7 @@ internal sealed class TimelineView
         ruler.Children.Clear();
         wigglingBlocks.Clear();
         waveImages.Clear();
+        blockValues.Clear();
         voiceoverWaveIds.Clear();
         fullWidthRows.Clear();
         followers.Clear();
@@ -1114,9 +1125,18 @@ internal sealed class TimelineView
             foreach (var voiceover in timeline.Voiceovers.Where(item => item.TrackIndex == row))
             {
                 var (left, width) = Place(voiceover.SourceStartMs, voiceover.SourceEndMs);
-                var block = Block(left, y, width, MaskRowHeight, Palette.Mask, "Voiceover", $"{Math.Round(voiceover.Volume * 100):0}%", voiceover.Id == session.SelectedVoiceoverId, voiceover.Disabled || hidden || voiceover.Volume <= 0.001);
+                static string Percent(VoiceoverSegment item) => $"{Math.Round(item.Volume * 100):0}%";
+                bool IsDimmed(VoiceoverSegment item) => item.Disabled || hidden || item.Volume <= 0.001;
+                var block = Block(left, y, width, MaskRowHeight, Palette.Mask, "Voiceover", Percent(voiceover), voiceover.Id == session.SelectedVoiceoverId, IsDimmed(voiceover));
                 Follow(block, voiceover.SourceStartMs, voiceover.SourceEndMs);
                 var id = voiceover.Id;
+                blockValues.Add(() =>
+                {
+                    if (session.Document.Timeline.Voiceovers.Find(other => other.Id == id) is { } current)
+                    {
+                        block.ShowValue(Percent(current), IsDimmed(current));
+                    }
+                });
                 block.SplitAt = time => session.SplitVoiceover(id, session.Mapper.SourceTime(time).SourceMs);
                 if (voiceoverWaves.TryGetValue(id, out var voiceoverWave))
                 {
@@ -1242,6 +1262,9 @@ internal sealed class TimelineView
         foreach (var item in timeline.Zooms)
         {
             var (left, width) = Place(item.SourceStartMs, item.SourceEndMs);
+            var hidden = timeline.IsZoomTrackHidden;
+            // A zoom at 100% does nothing, so it is dimmed as well.
+            bool IsDimmed(ZoomBlock zoom) => zoom.Disabled || hidden || zoom.Scale <= 1.01;
             var block = Block(
                 left,
                 y,
@@ -1249,11 +1272,18 @@ internal sealed class TimelineView
                 ZoomRowHeight,
                 Palette.Zoom,
                 item.Presentation == ZoomPresentation.Loupe ? "Loupe" : "Zoom",
-                $"{item.Scale:0.#}x  ·  {Loc.T(item.Mode == ZoomMode.FollowCursor ? "Auto" : "Manual")}",
+                ZoomSubtitle(item),
                 item.Id == session.SelectedZoomId,
-                item.Disabled || timeline.IsZoomTrackHidden);
+                IsDimmed(item));
             Follow(block, item.SourceStartMs, item.SourceEndMs);
             var id = item.Id;
+            blockValues.Add(() =>
+            {
+                if (session.Document.Timeline.Zooms.Find(other => other.Id == id) is { } current)
+                {
+                    block.ShowValue(ZoomSubtitle(current), IsDimmed(current));
+                }
+            });
             block.SplitAt = time => session.SplitZoom(id, session.Mapper.SourceTime(time).SourceMs);
             Draggable(block, width, id, () => session.SelectZoom(id), (start, end) =>
             {
@@ -1280,6 +1310,8 @@ internal sealed class TimelineView
 
         return y + ZoomRowHeight + RowSpacing;
     }
+
+    private static string ZoomSubtitle(ZoomBlock zoom) => $"{zoom.Scale:0.#}x  ·  {Loc.T(zoom.Mode == ZoomMode.FollowCursor ? "Auto" : "Manual")}";
 
     private double DrawLayouts(double y)
     {
@@ -1821,7 +1853,7 @@ internal sealed class TimelineView
             Background = Ui.Gradient(palette.Top, palette.Bottom),
             BorderBrush = new SolidColorBrush(palette.Ring),
             BorderThickness = new Thickness(1),
-            Opacity = dimmed ? 0.35 : 1
+            IsDimmed = dimmed
         };
         if (selected)
         {
@@ -1882,7 +1914,7 @@ internal sealed class TimelineView
                 parts.Insert(1, title);
             }
 
-            if (dimmed)
+            if (block.IsDimmed)
             {
                 parts.Add(Loc.T("Disabled"));
             }
@@ -2487,6 +2519,22 @@ internal sealed class TimelineView
         public TextBlock? Title { get; set; }
 
         public TextBlock? Subtitle { get; set; }
+
+        public bool IsDimmed
+        {
+            get => Opacity < 1;
+            set => Opacity = value ? 0.5 : 1;
+        }
+
+        public void ShowValue(string subtitle, bool dimmed)
+        {
+            IsDimmed = dimmed;
+            if (Subtitle is { } line && line.Text != subtitle)
+            {
+                line.Text = subtitle;
+                FitLabels(animated: true);
+            }
+        }
 
         /// <summary>The selection outline outside the block, when selected.</summary>
         public Border? Outline { get; set; }

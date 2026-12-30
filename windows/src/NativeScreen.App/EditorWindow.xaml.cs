@@ -75,7 +75,7 @@ public sealed partial class EditorWindow : Window
     private readonly EditorTools tools;
     private readonly TimelineView timeline;
     private readonly PreviewOverlay overlay;
-    private readonly ExportSettings exportSettings = new();
+    private readonly ExportSettings exportSettings = InitialExportSettings();
     private readonly ClickSounds clickSounds = new();
     private FrameCompositor? compositor;
     private CompositionSwapChain? swapChain;
@@ -749,7 +749,9 @@ public sealed partial class EditorWindow : Window
         }
         else
         {
+            timeline.RefreshBlockValues();
             timeline.RefreshWaveformVolumes();
+            inspector.RefreshLiveValues();
             DrawPreview();
         }
     }
@@ -1434,7 +1436,8 @@ public sealed partial class EditorWindow : Window
 
     private void RootKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (AgentsFlyoutHasFocus(e.OriginalSource))
+        // The size popover takes its own keys, Esc closes only it.
+        if (sizeFlyout is { IsOpen: true } || AgentsFlyoutHasFocus(e.OriginalSource))
         {
             return;
         }

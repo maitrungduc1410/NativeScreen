@@ -83,6 +83,8 @@ public partial class App : Application
         // NS_LANGUAGE overrides the setting for one run, for checking a layout in another language.
         Loc.Start(Environment.GetEnvironmentVariable("NS_LANGUAGE") ?? AppSettings.Shared.Language);
 
+        AppTheme.FollowWindows(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+
         // Nothing may end the process when a window closes: the recording bar can be hidden with no editor open.
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico"), "Native Screen", () => RecordingHudWindow.Show(), TrayMenu);

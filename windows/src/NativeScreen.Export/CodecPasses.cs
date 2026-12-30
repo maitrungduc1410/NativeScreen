@@ -12,10 +12,30 @@ public static class CodecPasses
 
     public static bool IsBoth(ExportSettings settings) => settings.Format == ExportFormat.Mp4 && settings.Mp4Codec == Mp4CodecOption.Both;
 
-    /// <summary>False when the settings ask for HEVC and this PC cannot encode it at the export's size.</summary>
-    public static async Task<bool> CanEncodeAsync(ExportSettings settings, (int Width, int Height) size)
+    /// <summary>
+    /// False when the settings ask for HEVC and this PC cannot encode it at the export's size. <paramref name="size"/> is asked
+    /// again after a no: Original gets smaller then (spec/06 ADR-134).
+    /// </summary>
+    public static async Task<bool> CanEncodeAsync(ExportSettings settings, Func<(int Width, int Height)> size)
     {
-        return !UsesHevc(settings) || await HevcEncoder.IsAvailableAsync(size.Width, size.Height, settings.Fps);
+        if (!UsesHevc(settings))
+        {
+            return true;
+        }
+
+        var tried = size();
+        while (!await HevcEncoder.IsAvailableAsync(tried.Width, tried.Height, settings.Fps))
+        {
+            var next = size();
+            if (next == tried)
+            {
+                return false;
+            }
+
+            tried = next;
+        }
+
+        return true;
     }
 
     /// <summary>

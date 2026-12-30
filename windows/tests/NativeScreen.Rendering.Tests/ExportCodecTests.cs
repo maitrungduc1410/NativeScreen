@@ -129,9 +129,17 @@ public sealed class ExportCodecTests : IDisposable
     [Fact]
     public async Task OnlyHevcIsChecked()
     {
-        Assert.True(await CodecPasses.CanEncodeAsync(new ExportSettings(), (1920, 1080)));
-        Assert.True(await CodecPasses.CanEncodeAsync(new ExportSettings { Format = ExportFormat.Gif, Mp4Codec = Mp4CodecOption.H265 }, (1920, 1080)));
+        Assert.True(await CodecPasses.CanEncodeAsync(new ExportSettings(), () => (1920, 1080)));
+        Assert.True(await CodecPasses.CanEncodeAsync(new ExportSettings { Format = ExportFormat.Gif, Mp4Codec = Mp4CodecOption.H265 }, () => (1920, 1080)));
         Assert.False(await HevcEncoder.IsAvailableAsync(32_768, 32_768, 30));
         Assert.False(HevcEncoder.Known(32_768, 32_768, 30));
+    }
+
+    [Fact]
+    public async Task ASizeThatShrinksAfterANoIsTriedAgain()
+    {
+        var sizes = new Queue<(int, int)>([(32_768, 32_768), (32_766, 32_766), (32_766, 32_766)]);
+        Assert.False(await CodecPasses.CanEncodeAsync(new ExportSettings { Mp4Codec = Mp4CodecOption.H265 }, sizes.Dequeue));
+        Assert.Empty(sizes);
     }
 }

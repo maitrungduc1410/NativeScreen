@@ -255,6 +255,28 @@ public sealed class StageLayoutEngine
         return copy;
     }
 
+    /// <summary>Where the picture is in a canvas of this size, outside of zooms and timeline layouts.</summary>
+    public static PixelRect BaseScreenRect(ProjectDocument document, double canvasWidth, double canvasHeight, double sourceWidth, double sourceHeight, bool hasRecordedCamera, bool cameraOnly)
+    {
+        // A camera-only picture that fills the canvas ignores the padding. A face can enlarge it further, and moves.
+        if (cameraOnly && document.Camera.CameraOnlyFraming.FillsCanvas())
+        {
+            return CameraOnlyLayout.FillRect(canvasWidth, canvasHeight, sourceWidth, sourceHeight, null);
+        }
+
+        var key = new Key { Config = document.Camera, Visible = document.Camera.Enabled && hasRecordedCamera && !cameraOnly };
+        return TopLeft(Raw(key, document, canvasWidth, canvasHeight, sourceWidth, sourceHeight, 1, cameraOnly).Screen, canvasHeight);
+    }
+
+    /// <summary>
+    /// A screen within a pixel of the recording's own size takes exactly that size, on whole pixels, so it is copied instead
+    /// of resampled. The canvas has an even size, which leaves the fit slightly off (spec/06 ADR-134).
+    /// </summary>
+    private static Rect OnSourcePixels(Rect rect, Size source) =>
+        Math.Abs(rect.Width - source.Width) < 1.5 && Math.Abs(rect.Height - source.Height) < 1.5
+            ? new Rect(Math.Floor(rect.MidX - source.Width * 0.5), Math.Floor(rect.MidY - source.Height * 0.5), source.Width, source.Height)
+            : rect;
+
     private static Layout Raw(
         Key key,
         ProjectDocument document,
@@ -307,7 +329,7 @@ public sealed class StageLayoutEngine
             w = h * aspect;
         }
 
-        return new Rect(canvas.MidX - w * 0.5, canvas.MidY - h * 0.5, w, h);
+        return OnSourcePixels(new Rect(canvas.MidX - w * 0.5, canvas.MidY - h * 0.5, w, h), source);
     }
 
     private static SplitGeo Split(Size canvas, Size source, CameraConfig camera, double paddingRatio)
@@ -361,7 +383,7 @@ public sealed class StageLayoutEngine
             }
 
             var screen = new Rect(zoom.MidX - sw * 0.5, zoom.MidY - sh * 0.5, sw, sh);
-            return new SplitGeo(screen, cam, zoom, hasPadding, pad);
+            return new SplitGeo(OnSourcePixels(screen, source), cam, zoom, hasPadding, pad);
         }
 
         var availH = Math.Max(64, area.Height - pad);
@@ -390,7 +412,8 @@ public sealed class StageLayoutEngine
             shV = swV / screenAspect;
         }
 
-        return new SplitGeo(new Rect(zoomV.MidX - swV * 0.5, zoomV.MidY - shV * 0.5, swV, shV), camV, zoomV, hasPadding, pad);
+        var screenV = new Rect(zoomV.MidX - swV * 0.5, zoomV.MidY - shV * 0.5, swV, shV);
+        return new SplitGeo(OnSourcePixels(screenV, source), camV, zoomV, hasPadding, pad);
     }
 
     private static CameraPlacement Place(CameraConfig config, bool fullscreen, SplitGeo split, double zoomScale, Rect canvas)

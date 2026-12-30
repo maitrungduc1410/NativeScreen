@@ -66,9 +66,18 @@ internal sealed partial class InspectorPanel
 
     private ProjectDocument Doc => session.Document;
 
+    /// <summary>Follows an edit made elsewhere that does not rebuild the panel: the slider of a right-click menu.</summary>
+    public void RefreshLiveValues()
+    {
+        foreach (var refresh in liveValues)
+        {
+            refresh();
+        }
+    }
+
     public void Rebuild()
     {
-
+        liveValues.Clear();
         var offset = scroller.VerticalOffset;
         body.Children.Clear();
         modelProgress.Clear();
@@ -876,6 +885,7 @@ internal sealed partial class InspectorPanel
         "Separating you from the background needs a model, downloaded once from huggingface.co. Your video stays on this device.");
 
     private readonly Dictionary<string, (ProgressBar Bar, TextBlock Label)> modelProgress = [];
+    private readonly List<Action> liveValues = [];
 
     private static string DownloadingText(double share) => Loc.F("Downloading • %@", share.ToString("P0", System.Globalization.CultureInfo.CurrentCulture));
 
@@ -1702,7 +1712,7 @@ internal sealed partial class InspectorPanel
         {
             Add(new ZoomPositionPad(session, tools, zoom.Id).Element);
         }
-        Add(Slider("Zoom level", () => session.SelectedZoom?.Scale ?? 1.8, (d, v) => Find(d).Scale = v, 1, 3.5, 1.8));
+        Add(Slider("Zoom level", () => session.SelectedZoom?.Scale ?? 1.8, (d, v) => Find(d).Scale = Math.Round(v * 10) / 10, 1, 3.5, 1.8, isLive: true));
         Add(Note("How close to zoom on the cursor during this zoom phase"));
         if (zoom.Presentation == ZoomPresentation.Loupe)
         {
@@ -1712,11 +1722,7 @@ internal sealed partial class InspectorPanel
                 Slider("Chromatic aberration", () => session.SelectedZoom?.Loupe.ChromaticAberration ?? 0.65, (d, v) => Find(d).Loupe.ChromaticAberration = v, 0, 1, 0.65))));
         }
 
-        Add(Action("Apply zoom level to all other zooms", () =>
-        {
-            var scale = zoom.Scale;
-            Edit(d => d.Timeline.Zooms.ForEach(item => item.Scale = scale));
-        }));
+        Add(Action("Apply zoom level to all other zooms", () => session.ApplyZoomLevelToAll(id)));
         AddDivider();
         Add(Toggle("Disable zoom", null, () => zoom.Disabled, (d, v) => Find(d).Disabled = v));
         Add(Action("Remove zoom", session.DeleteSelected));
@@ -2114,7 +2120,8 @@ internal sealed partial class InspectorPanel
         return button;
     }
 
-    private UIElement Slider(string title, Func<double> get, Action<ProjectDocument, double> set, double min, double max, double fallback)
+    /// <param name="isLive">Another control changes the same value. <paramref name="get"/> must read the current document.</param>
+    private UIElement Slider(string title, Func<double> get, Action<ProjectDocument, double> set, double min, double max, double fallback, bool isLive = false)
     {
         title = Loc.T(title);
         var slider = new Slider
@@ -2143,12 +2150,34 @@ internal sealed partial class InspectorPanel
         reset.Click += (_, _) => slider.Value = fallback;
         AutomationName(slider, title);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(reset, Loc.F("Reset %@", title));
+        var isDriving = false;
+        var isFollowing = false;
         slider.ValueChanged += (_, args) =>
         {
             var value = args.NewValue;
-            session.Mutate(document => set(document, value), "slider:" + title, structural: false);
             reset.IsEnabled = Math.Abs(value - fallback) > (max - min) * 0.002;
+            if (isFollowing)
+            {
+                return;
+            }
+
+            isDriving = true;
+            session.Mutate(document => set(document, value), "slider:" + title, structural: false);
+            isDriving = false;
         };
+        if (isLive)
+        {
+            liveValues.Add(() =>
+            {
+                // Not while this slider is dragged: the stored value is rounded and would pull the thumb back.
+                if (!isDriving)
+                {
+                    isFollowing = true;
+                    slider.Value = get();
+                    isFollowing = false;
+                }
+            });
+        }
 
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition());

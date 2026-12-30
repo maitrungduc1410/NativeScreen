@@ -25,8 +25,17 @@ public sealed record ExportSource(
     Task<IReadOnlyList<double>>? HoverChanges = null,
     Task<PrivateCover?>? PrivateCover = null)
 {
-    /// <summary>The size of the exported picture (spec/06 ADR-132).</summary>
-    public (int Width, int Height) OutputSize(ExportSettings settings) => settings.OutputSize(Document, SourceWidth, SourceHeight, CameraOnly);
+    /// <summary>
+    /// The size of the exported picture and how it comes about (spec/06 ADR-134). An answer of the HEVC encoder can change it:
+    /// <see cref="CodecPasses.CanEncodeAsync"/> gets all of them.
+    /// </summary>
+    public ExportSizeDetails SizeDetails(ExportSettings settings) => settings.SizeDetails(Document, SourceWidth, SourceHeight, HasCamera, CameraOnly, HevcProbe(settings));
+
+    public (int Width, int Height) OutputSize(ExportSettings settings) => SizeDetails(settings).Output;
+
+    /// <summary>What is known about this PC's HEVC encoder, for settings that make only an HEVC file.</summary>
+    public static HevcSizeProbe? HevcProbe(ExportSettings settings) =>
+        settings.Format == ExportFormat.Mp4 && settings.Mp4Codec == Mp4CodecOption.H265 ? HevcEncoder.Known : null;
 }
 
 /// <summary>The scan for Hide sensitive data or Hide faces failed, so the file would show what should be hidden.</summary>

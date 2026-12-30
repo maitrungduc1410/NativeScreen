@@ -55,7 +55,7 @@ public sealed class CroppedExportSizeTests
         document.Canvas.PaddingRatio = 0;
         document.Canvas.CropRect01 = new Rect01(0, 0, 1, 1040.0 / 1080);
         (int Width, int Height) Size(int height, bool cameraOnly = false) =>
-            new ExportSettings { ResolutionHeight = height }.OutputSize(document, 1920, 1080, cameraOnly);
+            new ExportSettings { ResolutionHeight = height }.SizeDetails(document, 1920, 1080, cameraOnly: cameraOnly).Output;
 
         Assert.Equal((1920, 1040), Size(1080));
         Assert.Equal(2160, Size(2160).Height);
@@ -78,7 +78,7 @@ public sealed class CroppedExportSizeTests
         // An uncropped window.
         document.Canvas.AspectRatioMode = AspectRatioMode.Auto;
         document.Canvas.CropRect01 = new Rect01(0, 0, 1, 1);
-        Assert.Equal((1500, 1000), new ExportSettings { ResolutionHeight = 1080 }.OutputSize(document, 1500, 1000));
+        Assert.Equal((1500, 1000), new ExportSettings { ResolutionHeight = 1080 }.SizeDetails(document, 1500, 1000).Output);
     }
 
     [Fact]
